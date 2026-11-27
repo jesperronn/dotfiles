@@ -24,6 +24,7 @@
 # Environment:
 #   GPG_CHECK_OP_ITEM   1Password item holding the passphrase in its
 #                       "credential" field (default: GPG_SIGN_PASSPHRASE).
+#   GPG_CHECK_PASSPHRASE  Use this passphrase instead of asking 1Password.
 #   NO_COLOR            Disable colored output.
 #
 # Exit status:
@@ -51,6 +52,54 @@ if [[ -z "${NO_COLOR:-}" ]]; then
   [[ -t 1 ]] && OUT_COLOR=1
   [[ -t 2 ]] && ERR_COLOR=1
 fi
+
+# --- op_fetch: copied from bin/lib/op_fetch.sh (see its header for usage) ---
+op_mask() {
+  local secret="$1"
+  if ((${#secret} > 8)); then
+    printf '%s***%s' "${secret:0:3}" "${secret: -3}"
+  else
+    printf '****'
+  fi
+}
+
+op_fetch() {
+  local item="$1" fields="$2" env_name="${3:-}"
+  local dim="" reset="" cmd field value="" status=0 hint=""
+
+  if [[ -n "$env_name" && -n "${!env_name:-}" ]]; then
+    printf '%s' "${!env_name}"
+    return 0
+  fi
+  [[ -z "$env_name" ]] || hint="; or set $env_name"
+
+  if ! command -v op >/dev/null 2>&1; then
+    printf 'Could not fetch %s from 1Password: op (1Password CLI) not found%s\n' "$item" "$hint" >&2
+    return 127
+  fi
+
+  if [[ -z "${NO_COLOR:-}" && (-t 2 || -n "${FORCE_COLOR:-}") ]]; then
+    dim=$'\033[90m'
+    reset=$'\033[0m'
+  fi
+  cmd="op item get $item --fields label=${fields%%,*}"
+  printf '%sWaiting for 1Password: %s...%s\n' "$dim" "$cmd" "$reset" >&2
+
+  local IFS=,
+  for field in $fields; do
+    status=0
+    value="$(op item get "$item" --fields "label=$field" --reveal 2>/dev/null)" || status=$?
+    ((status == 0)) && [[ -n "$value" ]] && break
+    value=""
+    ((status != 0)) || status=1
+  done
+  if [[ -z "$value" ]]; then
+    printf 'Could not fetch %s from 1Password (exit %d)%s\n' "$item" "$status" "$hint" >&2
+    return "$status"
+  fi
+  printf '%s' "$value"
+}
+# --- end op_fetch ---
 
 cleanup() {
   [[ -n "$status_file" ]] && rm -f "$status_file"
@@ -149,13 +198,10 @@ status_file="$(mktemp)"
 passphrase=""
 
 if [[ "$mode" == "op" ]]; then
-  pending "Fetching passphrase from 1Password ($OP_ITEM)..."
-  if passphrase="$(op item get "$OP_ITEM" --fields label=credential --reveal)"; then
-    clear_pending
+  if passphrase="$(op_fetch "$OP_ITEM" credential GPG_CHECK_PASSPHRASE)"; then
     pass_line "Fetched passphrase from 1Password" "($OP_ITEM)"
   else
     status=$?
-    clear_pending
     fail_line "Could not fetch passphrase from 1Password ($OP_ITEM) (exit $status)"
     exit "$status"
   fi

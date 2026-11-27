@@ -68,7 +68,7 @@ test_default_uses_1password() {
   reset_stubs
   capture_command output status "$GPG_CHECK_BIN"
   assert_status "0" "$status" "gpg-check succeeds"
-  assert_contains "$output" "Fetching passphrase from 1Password (GPG_SIGN_PASSPHRASE)..." "hints that 1Password will be asked"
+  assert_contains "$output" "Waiting for 1Password: op item get GPG_SIGN_PASSPHRASE --fields label=credential..." "hints that 1Password will be asked, with the command"
   assert_contains "$output" "[PASS] Signed test message with Jesper Rønn-Jensen <jrj@nine.dk> (RSA 2048, B557F2DD740B2A3C)" "shows the signing key"
   assert_eq "item get GPG_SIGN_PASSPHRASE --fields label=credential --reveal" "$(stub_args op_args)" "reads the passphrase from 1Password"
   assert_contains "$(stub_args gpg_args)" "--pinentry-mode loopback --passphrase-fd 3" "gives gpg the passphrase via loopback pinentry"
@@ -124,6 +124,16 @@ test_conflicting_modes_are_rejected() {
   capture_command output status "$GPG_CHECK_BIN" --op --pw
   assert_status "2" "$status" "rejects --op together with --pw"
   assert_contains "$output" "usage:" "prints usage"
+}
+
+test_env_passphrase_skips_1password() {
+  local output=""
+  local status=0
+
+  reset_stubs
+  GPG_CHECK_PASSPHRASE=from-env capture_command output status "$GPG_CHECK_BIN"
+  assert_status "0" "$status" "gpg-check succeeds with GPG_CHECK_PASSPHRASE"
+  assert_eq "(not called)" "$(stub_args op_args)" "op is not called when GPG_CHECK_PASSPHRASE is set"
 }
 
 run_tests "$@"

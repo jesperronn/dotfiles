@@ -246,11 +246,20 @@ function fetchToken(account) {
     return token;
   }
 
-  const token = execSync(
-    `op item get "${account.token_from_1password_item}" --fields label=token --reveal`,
-    { encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] }
-  ).trim();
-  if (!token) throw new Error(`Empty token from 1Password item '${account.token_from_1password_item}'`);
+  const item = account.token_from_1password_item;
+  // 1Password may block on Touch ID / unlock, so say what we are waiting on (stderr, dim on a TTY).
+  const hint = `Waiting for 1Password: op item get ${item} --fields label=token...`;
+  process.stderr.write(process.stderr.isTTY ? `\x1b[90m${hint}\x1b[0m\n` : `${hint}\n`);
+  let token;
+  try {
+    token = execSync(
+      `op item get "${item}" --fields label=token --reveal`,
+      { encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] }
+    ).trim();
+  } catch (error) {
+    throw new Error(`Could not fetch ${item} from 1Password (exit ${error.status ?? 'unknown'}); or set token_from_env in the config`);
+  }
+  if (!token) throw new Error(`Empty token from 1Password item '${item}'`);
   return token;
 }
 
