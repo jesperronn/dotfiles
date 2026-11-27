@@ -17,7 +17,7 @@ The goal is not "write a script that works once". The goal is:
 
 ## Template Files
 
-Starter templates are in `assets/`: `script-template.sh`, `script-template.test.sh`, `bin-test-template`, `bin-lint-template`.
+Starter templates are in `assets/`: `script-template.sh`, `script-template.test.sh`, `bin-test-template`, `bin-lint-template`, `op_fetch.sh`.
 
 Copy them as starting points and adapt names immediately to avoid leaking placeholders.
 
@@ -70,6 +70,23 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
   run_main "$@"
 fi
 ```
+
+## Fetching Secrets From 1Password
+
+Use `assets/op_fetch.sh` (canonical copy: `bin/lib/op_fetch.sh` in the dotfiles repo) instead of calling `op item get` inline. Either `source` it, or paste `op_mask` and `op_fetch` into a script that must stay standalone (no other dependencies). Keep the `# --- op_fetch: copied from ... ---` markers so copies are easy to find and refresh.
+
+```bash
+token="$(op_fetch MY_ITEM token MY_TOKEN_ENV)" || exit $?
+```
+
+What it gives every script, so do not reimplement it:
+- optional env-var override (3rd argument) that skips `op` entirely, for CI, tests and machines without `op`
+- a dim `Waiting for 1Password: op item get MY_ITEM --fields label=token...` line on stderr that stays in the output, so the log shows which item was read
+- secret on stdout only; all messaging on stderr
+- one-line failure message naming the item, op's exit status and the env override; `127` when `op` is missing
+- `op_mask` for verbose/debug output (`abc***xyz`); never print a whole secret
+
+Pass the secret on through a pipe or fd (for example `--passphrase-fd 3 3<<< "$secret"`), not argv. In tests, stub `op` in a directory prepended to `PATH` (see `bin/op_fetch.test.sh`).
 
 ## Core Rules
 
