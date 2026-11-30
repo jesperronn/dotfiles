@@ -54,7 +54,7 @@
     },
     "NVIDIA-Nemotron-3.5-Lightning-30B-A3B-MLX-4bit": {
       "force_sampling": false,
-      "enable_thinking": true,
+      "enable_thinking": false,
       "qwen4_ple_ssd_offload": false,
       "qwen4_gdn_decode_wide_proj": false,
       "deepseek_v41_engram_ssd_offload": false,
@@ -88,7 +88,7 @@
       "a8_prefill_min_tokens": 128,
       "moe_expert_offload_enabled": false,
       "moe_expert_offload_resident_fraction": 0.25,
-      "specprefill_enabled": true,
+      "specprefill_enabled": false,
       "specprefill_draft_model": "/Users/jesper/.omlx/models/mlx-community/Qwen3.5-2B-bf16",
       "specprefill_keep_pct": 0.2,
       "dflash_enabled": false,
@@ -349,7 +349,11 @@
       "is_hidden": false,
       "is_favorite": true,
       "trust_remote_code": false,
-      "embedding_audio_enabled": false
+      "embedding_audio_enabled": false,
+      "chat_template_kwargs": {
+        "reasoning_effort": 0.3
+      },
+      "max_tokens": 8192
     }
   }
 }
