@@ -8,6 +8,7 @@ modelRoles:
   tiny: omlx/Ornith-1.5-9B-MLX-4bit
   smol: omlx/Ornith-1.5-9B-MLX-4bit
   slow: omlx/Qwen3.8-Flash-Next-oQ4e-mtp
+  default: omlx/Inkling-2-Mini
 defaultThinkingLevel: auto
 task:
   maxConcurrency: 4

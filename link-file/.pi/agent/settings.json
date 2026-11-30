@@ -1,8 +1,8 @@
 {
-  "lastChangelogVersion": "1.5.2",
+  "lastChangelogVersion": "1.7.0",
   "theme": "dark",
   "defaultProvider": "omlx",
-  "defaultModel": "NVIDIA-Nemotron-3.5-Lightning-30B-A3B-MLX-4bit",
+  "defaultModel": "Inkling-2-Mini",
   "skills": [
     "+skills/bash-shell-testing/SKILL.md"
   ]
