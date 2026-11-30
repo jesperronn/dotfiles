@@ -119,6 +119,23 @@ ANALYZE_FLAGS = {"llm": "--llm", "format": "--format", "out": "--out", "open": "
 TUNE_FLAGS = {"model": "--model", "no_llm": "--no-llm", "no_server": "--no-server"}
 
 
+MODES_HELP = """\
+modes (positional argument, default: report):
+  report   local statistics only, no LLM: totals, token use and rankings (--top rows each)
+  list     one line per session (newest first), to browse what is there
+  analyze  map/reduce the sessions through an LLM (--llm, default 'claude -p') and write an
+           insights report with suggested config/instruction changes (HTML by default)
+  tune     per-model view of sessions: local metrics plus local model-server evidence,
+           then an LLM suggests model/server settings (--no-llm for metrics only)
+
+flags marked "analyze:" apply to analyze or tune; flags marked "tune:" apply to tune only.
+examples:
+  agent_insights pi
+  agent_insights pi analyze --since 2026-11-01 --open
+  agent_insights pi tune --model qwen --no-llm
+"""
+
+
 def check_mode_flags(parser, args):
     """A flag the chosen mode ignores is an error that names the command to run (exit 2), not a silent no-op."""
     def given(table):
@@ -139,8 +156,10 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="agent_insights", description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="harness", required=True, metavar="HARNESS")
     for name in HARNESSES:
-        p = sub.add_parser(name, help=f"usage insights for {name} sessions")
-        p.add_argument("mode", nargs="?", choices=("report", "list", "analyze", "tune"), default="report")
+        p = sub.add_parser(name, help=f"usage insights for {name} sessions", epilog=MODES_HELP,
+                           formatter_class=argparse.RawDescriptionHelpFormatter)
+        p.add_argument("mode", nargs="?", choices=("report", "list", "analyze", "tune"), default="report",
+                       help="what to do (default: report); see the modes below")
         p.add_argument("--root", help="session directory (default: the harness's standard location)")
         p.add_argument("--since", help="only sessions started on/after YYYY-MM-DD")
         p.add_argument("--until", help="only sessions started on/before YYYY-MM-DD")
