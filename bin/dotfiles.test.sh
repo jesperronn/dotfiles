@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# shellcheck disable=SC1090,SC1091
+# shellcheck disable=SC1090,SC1091,SC2088
 
 set -euo pipefail
 
@@ -180,6 +180,49 @@ test_link_phase_links_symlinked_instruction_file() {
   assert_eq "$(cat "$home_dir/.agents/AGENTS.md")" "$(cat "$home_dir/.codex/AGENTS.md")" "Codex reads the shared instructions"
   assert_not_contains "$output" "Linking ~/.codex/directory." "directory symlinks are skipped"
   assert_not_contains "$output" "Linking ~/.codex/broken." "broken symlinks are skipped"
+}
+
+test_check_reports_replaced_and_missing_links() {
+  local home_dir="$TEST_TMP_DIR/home-check"
+  local repo_root="$home_dir/src/dotfiles"
+  local output=""
+  local status=0
+
+  mkdir -p "$repo_root/bin" "$repo_root/link-file/.omlx" "$repo_root/link-dir" "$repo_root/copy" "$repo_root/init" "$home_dir/.omlx"
+  cp "$DOTFILES_BIN" "$repo_root/bin/dotfiles"
+  printf 'a\n' >"$repo_root/link-file/.omlx/model_settings.json"
+  printf 'b\n' >"$repo_root/link-file/.okfile"
+  printf 'c\n' >"$repo_root/link-file/.missingfile"
+  ln -s "$repo_root/link-file/.okfile" "$home_dir/.okfile"
+  printf 'saved by app\n' >"$home_dir/.omlx/model_settings.json"
+
+  capture_command output status env HOME="$home_dir" bash "$repo_root/bin/dotfiles" --check
+
+  assert_status "1" "$status" "dotfiles --check fails when links are broken"
+  assert_contains "$output" "~/.omlx/model_settings.json: regular file replaced the symlink" "replaced symlink is reported"
+  assert_contains "$output" "~/.missingfile: missing" "missing link is reported"
+  assert_not_contains "$output" "~/.okfile:" "intact link is not reported"
+  assert_contains "$output" "2 of 3 link-file entries are not linked" "summary counts broken links"
+  if [[ -e "$repo_root/backups" || "$(cat "$home_dir/.omlx/model_settings.json")" != "saved by app" ]]; then
+    test_fail "check is read-only" "check created backups or changed the live file"
+  fi
+}
+
+test_check_passes_when_all_links_intact() {
+  local home_dir="$TEST_TMP_DIR/home-check-ok"
+  local repo_root="$home_dir/src/dotfiles"
+  local output=""
+  local status=0
+
+  mkdir -p "$repo_root/bin" "$repo_root/link-file" "$repo_root/link-dir" "$repo_root/copy" "$repo_root/init"
+  cp "$DOTFILES_BIN" "$repo_root/bin/dotfiles"
+  printf 'b\n' >"$repo_root/link-file/.okfile"
+  ln -s "$repo_root/link-file/.okfile" "$home_dir/.okfile"
+
+  capture_command output status env HOME="$home_dir" bash "$repo_root/bin/dotfiles" --check
+
+  assert_status "0" "$status" "dotfiles --check passes with intact links"
+  assert_contains "$output" "All 1 link-file entries are linked." "success message is shown"
 }
 
 setup_tmpdir

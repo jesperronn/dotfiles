@@ -6,7 +6,7 @@
 #   a macOS/Linux environment.
 #
 # Usage:
-#   bin/dotfiles [source | restart] [--copy | --link | --init]
+#   bin/dotfiles [source | restart] [--copy | --link | --init | --check]
 #
 # Modes:
 #   full         Run everything (copy + link + init). Default when run directly.
@@ -16,6 +16,8 @@
 #    --copy        Run only the copy step.
 #    --link        Run only the link steps (link-dir and link-file).
 #    --init        Run only the init scripts (interactive picker from caches/init/).
+#    --check       Read-only: list link-file entries no longer symlinked to the
+#                  repo (apps like oMLX replace symlinks on save). Exit 1 if any.
 #   restart       Reset sudo timestamp and re-run dotfiles.
 #    -h, --help    Show this help and exit.
 #
@@ -41,6 +43,7 @@ restart_requested=
 run_copy=
 run_link=
 run_init=
+run_check=
 
 while [[ "$1" ]]; do
   case "$1" in
@@ -62,15 +65,22 @@ while [[ "$1" ]]; do
       mode=targeted
       run_init=1
       ;;
+    --check)
+      mode=targeted
+      run_check=1
+      ;;
     -h|--help)
       cat <<HELP
 
-Usage: $(basename "$0") [--copy] [--link] [--init]
+Usage: $(basename "$0") [--copy] [--link] [--init] [--check]
 
 Options:
   --copy    Run only the copy step.
   --link    Run only the link steps for link-dir and link-file.
   --init    Run only the init step.
+  --check   Read-only: report link-file entries whose ~ target is no longer a
+            symlink to the dotfiles file (apps that save via temp file + rename
+            replace symlinks, e.g. oMLX). Exits 1 when any link is broken.
   -h, --help
 
 See the README for documentation.
@@ -575,6 +585,35 @@ function do_stuff() {
   done
 }
 
+# Read-only: every link-file entry must be a symlink to the repo file.
+function check_links() {
+  local file base dest state broken=0 total=0
+  e_header "Checking link-file symlinks"
+  while IFS= read -r file; do
+    base="$(link_file_base "$file")"
+    dest="$HOME/$base"
+    total=$((total + 1))
+    if [[ -L "$dest" && "$dest" -ef "$file" ]]; then
+      continue
+    fi
+    if [[ -L "$dest" ]]; then
+      state="symlink points to $(readlink "$dest")"
+    elif [[ -e "$dest" ]]; then
+      state="regular file replaced the symlink; compare: diff ~/$base $file"
+    else
+      state="missing"
+    fi
+    # shellcheck disable=SC2088 # literal ~ is display text, not a path
+    e_error "~/$base: $state"
+    broken=$((broken + 1))
+  done < <(link_file_files)
+  if (( broken > 0 )); then
+    e_error "$broken of $total link-file entries are not linked. Merge any live edits into the repo file, then run: bin/dotfiles --link"
+    return 1
+  fi
+  e_success "All $total link-file entries are linked."
+}
+
 function should_run_full_setup() {
   [[ "$mode" == full ]]
 }
@@ -702,6 +741,12 @@ shopt -s nullglob
 # Create caches dir and init subdir, if they don't already exist.
 if should_run_full_setup || [[ "$run_init" ]]; then
   mkdir -p "$DOTFILES/caches/init"
+fi
+
+# Read-only check: report and exit before anything is created or moved.
+if [[ "$run_check" ]]; then
+  check_links
+  exit $?
 fi
 
 # If backups are needed, this is where they'll go.
