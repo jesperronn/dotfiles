@@ -6,3 +6,6 @@
 
 # Point npm at the user-managed global prefix.
 export NPM_CONFIG_PREFIX="$HOME/.npm-global"
+
+# 1Password account to use with the CLI (op).
+export OP_ACCOUNT="${OP_ACCOUNT:-nineas.1password.eu}"
