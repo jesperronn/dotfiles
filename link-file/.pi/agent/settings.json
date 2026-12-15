@@ -1,8 +1,8 @@
 {
-  "lastChangelogVersion": "1.7.0",
+  "lastChangelogVersion": "1.9.0",
   "theme": "dark",
   "defaultProvider": "omlx",
-  "defaultModel": "Inkling-2-Mini",
+  "defaultModel": "Qwen4-35B-A3B-oQ4e-mtp",
   "skills": [
     "+skills/bash-shell-testing/SKILL.md"
   ]
