@@ -11,6 +11,7 @@ paths=(
   /usr/local/bin
   /opt/homebrew/sbin
   /opt/workbrew/bin
+  "$HOME/src/home/bin"
 )
 
 export PATH
