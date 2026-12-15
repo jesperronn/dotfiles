@@ -1,0 +1,10 @@
+{
+  "provider": "openai-chat",
+  "api_base": "http://127.0.0.1:8000/v1",
+  "model": "Qwen4-35B-A3B-oQ4e-mtp",
+  "auth": "none",
+  "reasoning_effort": "low",
+  "projects": {
+    "/Users/jesper/src/local-model-evaluator-bench": "trusted"
+  }
+}
