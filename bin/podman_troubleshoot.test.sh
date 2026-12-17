@@ -569,7 +569,9 @@ case "$1" in
         if [[ "${5:-}" == "{{.Rootful}}" ]]; then
           printf "false\n"
         elif [[ "${5:-}" == "{{.ConnectionInfo.PodmanSocket.Path}}" ]]; then
-          printf "%s/podman/podman-machine-default-api.sock\n" "${TMPDIR:-/tmp}"
+          sock="${TMPDIR:-/tmp}/podman/podman-machine-default-api.sock"
+          mkdir -p "$(dirname "$sock")" && : >"$sock"
+          printf "%s\n" "$sock"
         else
           printf "{\"Name\":\"podman-machine-default\",\"Rootful\":false}\n"
         fi
@@ -685,7 +687,9 @@ case "$1" in
         if [[ "$5" == "{{.Rootful}}" ]]; then
           printf "false\n"
         elif [[ "$5" == "{{.ConnectionInfo.PodmanSocket.Path}}" ]]; then
-          printf "%s/podman/podman-machine-default-api.sock\n" "${TMPDIR:-/tmp}"
+          sock="${TMPDIR:-/tmp}/podman/podman-machine-default-api.sock"
+          mkdir -p "$(dirname "$sock")" && : >"$sock"
+          printf "%s\n" "$sock"
         elif [[ "$5" == "{{.Resources.Memory}}" ]]; then
           cat "$memory_file"
         else

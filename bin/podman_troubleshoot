@@ -504,13 +504,29 @@ parse_args() {
   done
 }
 
+# Prints the machine API socket that actually exists. The control view (SHORT_TMPDIR) can
+# name a path the running machine never created when it was started under another TMPDIR,
+# so fall back to the client view.
+live_podman_socket_path() {
+  local machine_name="$1"
+  local candidate
+
+  for candidate in "$(podman_control machine inspect "$machine_name" --format '{{.ConnectionInfo.PodmanSocket.Path}}' 2>/dev/null || true)" \
+    "$(podman_client_socket_path "$machine_name")"; do
+    if [[ -n "$candidate" && -e "$candidate" ]]; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
 refresh_stable_podman_socket() {
   local machine_name="$1"
   local current_vm_sock
   local stable_sock
 
-  current_vm_sock="$(podman_control machine inspect "$machine_name" --format '{{.ConnectionInfo.PodmanSocket.Path}}' 2>/dev/null || true)"
-  [[ -n "$current_vm_sock" ]] || return 1
+  current_vm_sock="$(live_podman_socket_path "$machine_name")" || return 1
 
   stable_sock="$(stable_podman_socket_path)"
   mkdir -p "$(dirname "$stable_sock")"
@@ -523,11 +539,10 @@ stable_podman_socket_is_current() {
   local current_vm_sock
   local stable_sock
 
-  current_vm_sock="$(podman_control machine inspect "$machine_name" --format '{{.ConnectionInfo.PodmanSocket.Path}}' 2>/dev/null || true)"
-  [[ -n "$current_vm_sock" ]] || return 1
+  current_vm_sock="$(live_podman_socket_path "$machine_name")" || return 1
 
   stable_sock="$(stable_podman_socket_path)"
-  [[ -L "$stable_sock" ]] || return 1
+  [[ -L "$stable_sock" && -e "$stable_sock" ]] || return 1
   [[ "$(readlink "$stable_sock")" == "$current_vm_sock" ]]
 }
 
@@ -733,7 +748,7 @@ init_machine() {
     printf 'ℹ️ Machine already running.\n'
   fi
 
-  socket_path="$(podman_control machine inspect "$machine_name" --format '{{.ConnectionInfo.PodmanSocket.Path}}' 2>/dev/null || true)"
+  socket_path="$(live_podman_socket_path "$machine_name" || true)"
   if [[ -n "$socket_path" ]]; then
     mkdir -p "$HOME/.local/share/containers/podman/machine"
     ln -sf "$socket_path" "$HOME/.local/share/containers/podman/machine/podman.sock"
