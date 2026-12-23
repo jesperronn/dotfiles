@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
-# Bash integration tests for video-ocr-extract CLI
+# Opt-in integration tests for video-ocr-extract CLI.
+# These include real ffmpeg/uv/tesseract pipeline runs and are not discovered by bin/runtests.
+# Requires ffmpeg, uv, tesseract, and the Danish traineddata for the OCR quality case.
 #
-# Tests the bash script's subcommand dispatch, check command, and error handling.
-# Does NOT actually run full video processing (too heavy for unit tests).
-#
-# Run with: bash tests/test_video_ocr_extract_cli.sh
+# Run with: bash bin/tests/video_ocr_extract_cli_integration.sh
 
 set -u
 
