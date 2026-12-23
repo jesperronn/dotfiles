@@ -5,58 +5,8 @@ set -euo pipefail
 
 # ── Test infrastructure ────────────────────────────────────────────────
 
-TEST_PASS=0
-TEST_FAIL=0
-
-TEST_C_RESET=$'\033[0m'
-# shellcheck disable=SC2034
-TEST_C_DIM=$'\033[2m'
-# shellcheck disable=SC2034
-TEST_C_BOLD=$'\033[1m'
-# shellcheck disable=SC2034
-TEST_C_RED=$'\033[31m'
-# shellcheck disable=SC2034
-TEST_C_GREEN=$'\033[32m'
-
-test_pass() {
-  local msg="$1"
-  printf '%b[PASS]%b %s\n' "$TEST_C_GREEN" "$TEST_C_RESET" "$msg"
-  ((TEST_PASS++)) || true
-}
-
-test_fail() {
-  local expected="$1"
-  local actual="$2"
-  printf '%b[FAIL]%b %s\n' "$TEST_C_RED" "$TEST_C_RESET" "$expected"
-  if [[ -n "$actual" ]]; then
-    printf '       actual: %s\n' "$actual"
-  fi
-  ((TEST_FAIL++)) || true
-}
-
-test_assert_eq() {
-  local label="$1"
-  local expected="$2"
-  local actual="$3"
-
-  if [[ "$expected" == "$actual" ]]; then
-    test_pass "$label"
-  else
-    test_fail "expected: $expected" "$actual"
-  fi
-}
-
-test_assert_status() {
-  local label="$1"
-  local expected_status="$2"
-  local actual_status="$3"
-
-  if [[ "$expected_status" == "$actual_status" ]]; then
-    test_pass "$label"
-  else
-    test_fail "expected status: $expected_status" "$actual_status"
-  fi
-}
+# shellcheck source=/dev/null
+source "$(dirname "${BASH_SOURCE[0]}")/lib/bash_test.sh"
 
 # ── Test fixtures ──────────────────────────────────────────────────────
 
@@ -133,19 +83,19 @@ gwt_test_parse_opts() {
   # Test: no args returns 0
   gwt_reset_state
   gwt_parse_opts
-  test_assert_status "parse_opts with no args returns 0" "0" "$?"
+  assert_status "0" "$?" "parse_opts with no args returns 0"
 
   # Test: --help prints usage and returns 1
   gwt_reset_state
   local help_status=0
   gwt_parse_opts --help 2>/dev/null || help_status=$?
-  test_assert_status "parse_opts --help returns 1" "1" "$help_status"
+  assert_status "1" "$help_status" "parse_opts --help returns 1"
 
   # Test: -h returns 1
   gwt_reset_state
   local h_status=0
   gwt_parse_opts -h 2>/dev/null || h_status=$?
-  test_assert_status "parse_opts -h returns 1" "1" "$h_status"
+  assert_status "1" "$h_status" "parse_opts -h returns 1"
 
 }
 
@@ -153,8 +103,8 @@ gwt_test_parse_prereqs() {
 
   gwt_reset_state
   gwt_parse_prereqs
-  test_assert_eq "GWT_COLOR_ENABLED after prereqs" "1" "$GWT_COLOR_ENABLED"
-  test_assert_eq "GWT_FZF_FOUND after prereqs" "1" "$GWT_FZF_FOUND"
+  assert_eq "1" "$GWT_COLOR_ENABLED" "GWT_COLOR_ENABLED after prereqs"
+  assert_eq "1" "$GWT_FZF_FOUND" "GWT_FZF_FOUND after prereqs"
 
 }
 
@@ -163,7 +113,7 @@ gwt_test_find_repo_root() {
   TEST_REPOSITORY_ROOT="/tmp/test-repo"
   gwt_reset_state
   gwt_find_repo_root
-  test_assert_eq "GWT_REPOSITORY_ROOT set correctly" "/tmp/test-repo" "$GWT_REPOSITORY_ROOT"
+  assert_eq "/tmp/test-repo" "$GWT_REPOSITORY_ROOT" "GWT_REPOSITORY_ROOT set correctly"
 
 }
 
@@ -179,12 +129,12 @@ ${TEST_TMP_DIR}/wt2	branch-b	def5678"
     lines+=("$line")
   done <<<"$fake_output"
 
-  test_assert_eq "parsed 2 worktree lines" "2" "${#lines[@]}"
+  assert_eq "2" "${#lines[@]}" "parsed 2 worktree lines"
 
   # Parse the path from first line (awk '{print $1}')
   local path
   path="$(echo "${lines[0]}" | awk '{print $1}')"
-  test_assert_eq "first worktree path parsed" "${TEST_TMP_DIR}/wt1" "$path"
+  assert_eq "${TEST_TMP_DIR}/wt1" "$path" "first worktree path parsed"
 
 }
 
@@ -194,7 +144,7 @@ gwt_test_generate_name() {
   GWT_REPOSITORY_ROOT="$TEST_TMP_DIR/myproject"
   local name
   name="$(gwt_generate_worktree_name)"
-  test_assert_eq "basic worktree name" "$TEST_TMP_DIR/myproject/../myproject-wt" "$name"
+  assert_eq "$TEST_TMP_DIR/myproject/../myproject-wt" "$name" "basic worktree name"
 
   test_pass "generate_worktree_name returns expected format"
 
@@ -206,12 +156,12 @@ gwt_test_select_worktree() {
   gwt_test_select_output="ADD"
   local result
   result="$(gwt_select_worktree)"
-  test_assert_eq "select returns ADD when set" "ADD" "$result"
+  assert_eq "ADD" "$result" "select returns ADD when set"
 
   # Test: normal selection
   gwt_test_select_output="/tmp/wt1	branch-a	abc1234"
   result="$(gwt_select_worktree)"
-  test_assert_eq "select returns line when set" "/tmp/wt1	branch-a	abc1234" "$result"
+  assert_eq "/tmp/wt1	branch-a	abc1234" "$result" "select returns line when set"
 
 }
 
@@ -227,7 +177,7 @@ gwt_test_add_flow() {
 
   gwt_run_main 2>/dev/null || true
 
-  test_assert_eq "apply_add was called" "1" "$gwt_test_add_called"
+  assert_eq "1" "$gwt_test_add_called" "apply_add was called"
 
 }
 
@@ -244,8 +194,8 @@ gwt_test_delete_flow() {
 
   gwt_run_main 2>/dev/null || true
 
-  test_assert_eq "apply_delete was called" "1" "$gwt_test_delete_called"
-  test_assert_eq "delete path parsed correctly" "${TEST_TMP_DIR}/wt1" "$gwt_test_delete_path"
+  assert_eq "1" "$gwt_test_delete_called" "apply_delete was called"
+  assert_eq "${TEST_TMP_DIR}/wt1" "$gwt_test_delete_path" "delete path parsed correctly"
 
 }
 
@@ -264,10 +214,10 @@ gwt_test_delete_flow_multi() {
 
   gwt_run_main 2>/dev/null || true
 
-  test_assert_eq "apply_delete was called with multi-select" "1" "$gwt_test_delete_called"
+  assert_eq "1" "$gwt_test_delete_called" "apply_delete was called with multi-select"
   local expected_paths
   expected_paths="$(printf '%s\n%s' "${TEST_TMP_DIR}/wt1" "${TEST_TMP_DIR}/wt2")"
-  test_assert_eq "both selected paths passed to delete" "$expected_paths" "$gwt_test_delete_path"
+  assert_eq "$expected_paths" "$gwt_test_delete_path" "both selected paths passed to delete"
 
 }
 
@@ -294,11 +244,11 @@ gwt_test_apply_delete_real_multi() {
     gwt_apply_delete "$sel"
   ) >/dev/null 2>&1 || status=$?
 
-  test_assert_status "multi-delete of two worktrees exits 0" "0" "$status"
+  assert_status "0" "$status" "multi-delete of two worktrees exits 0"
 
   local remaining
   remaining="$(git -C "$repo" worktree list | wc -l | tr -d ' ')"
-  test_assert_eq "only main worktree remains" "1" "$remaining"
+  assert_eq "1" "$remaining" "only main worktree remains"
 
 }
 
@@ -323,7 +273,7 @@ gwt_test_apply_delete_real_failure() {
     gwt_apply_delete "$sel"
   ) >/dev/null 2>&1 || status=$?
 
-  test_assert_status "deleting the main checkout exits 1" "1" "$status"
+  assert_status "1" "$status" "deleting the main checkout exits 1"
 
 }
 
@@ -338,7 +288,7 @@ gwt_test_empty_flow() {
   local out status=0
   out="$(gwt_run_main 2>&1)" || status=$?
 
-  test_assert_status "only main checkout exits 0" "0" "$status"
+  assert_status "0" "$status" "only main checkout exits 0"
   case "$out" in
     *"No worktrees found to delete"*) test_pass "prints no-worktrees message" ;;
     *) test_fail "expected no-worktrees message" "$out" ;;
@@ -347,7 +297,7 @@ gwt_test_empty_flow() {
     *"/tmp/wt0"*) test_pass "prints the git worktree list line" ;;
     *) test_fail "expected the worktree line in output" "$out" ;;
   esac
-  test_assert_eq "no add/delete when empty" "0" "$((gwt_test_add_called + gwt_test_delete_called))"
+  assert_eq "0" "$((gwt_test_add_called + gwt_test_delete_called))" "no add/delete when empty"
   gwt_test_worktree_count=2
 
 }
@@ -395,10 +345,10 @@ gwt_test_clear_prompt_line() {
 
   local out
   out="$(gwt_clear_prompt_line)"
-  test_assert_eq "no escape codes when stdout is not a tty" "" "$out"
+  assert_eq "" "$out" "no escape codes when stdout is not a tty"
 
   out="$(GWT_FORCE_CLEAR=1 gwt_clear_prompt_line)"
-  test_assert_eq "clears previous line when forced" $'\033[1A\033[2K\r' "$out"
+  assert_eq $'\033[1A\033[2K\r' "$out" "clears previous line when forced"
 
 }
 
@@ -435,13 +385,13 @@ gwt_test_line_path() {
   local got
 
   got="$(gwt_line_path "/a/b c/d  abc1234 [feat/x]")"
-  test_assert_eq "line_path keeps spaces in path" "/a/b c/d" "$got"
+  assert_eq "/a/b c/d" "$got" "line_path keeps spaces in path"
 
   got="$(gwt_line_path "/a/rb4  c74e1738 (detached HEAD)")"
-  test_assert_eq "line_path handles detached HEAD" "/a/rb4" "$got"
+  assert_eq "/a/rb4" "$got" "line_path handles detached HEAD"
 
   got="$(gwt_line_path "/a/wt1	branch-a	abc1234")"
-  test_assert_eq "line_path handles tab-separated lines" "/a/wt1" "$got"
+  assert_eq "/a/wt1" "$got" "line_path handles tab-separated lines"
 
 }
 
@@ -456,13 +406,13 @@ gwt_test_apply_delete_dirty() {
 
   local status=0
   gwt_test_run_real_delete "$repo" "$sel" GWT_ASSUME_FORCE=n || status=$?
-  test_assert_status "dirty worktree declined exits 1" "1" "$status"
-  test_assert_eq "dirty worktree kept when declined" "1" "$([[ -d "$TEST_TMP_DIR/dirty-wt" ]] && echo 1 || echo 0)"
+  assert_status "1" "$status" "dirty worktree declined exits 1"
+  assert_eq "1" "$([[ -d "$TEST_TMP_DIR/dirty-wt" ]] && echo 1 || echo 0)" "dirty worktree kept when declined"
 
   status=0
   gwt_test_run_real_delete "$repo" "$sel" GWT_ASSUME_FORCE=y || status=$?
-  test_assert_status "dirty worktree force-removed exits 0" "0" "$status"
-  test_assert_eq "dirty worktree gone after force" "0" "$([[ -d "$TEST_TMP_DIR/dirty-wt" ]] && echo 1 || echo 0)"
+  assert_status "0" "$status" "dirty worktree force-removed exits 0"
+  assert_eq "0" "$([[ -d "$TEST_TMP_DIR/dirty-wt" ]] && echo 1 || echo 0)" "dirty worktree gone after force"
 
 }
 
@@ -475,7 +425,7 @@ gwt_test_apply_delete_locked() {
 
   local status=0
   gwt_test_run_real_delete "$repo" "$TEST_TMP_DIR/locked-wt	abc1234	[locked-a]" GWT_ASSUME_FORCE=y || status=$?
-  test_assert_status "locked worktree exits 1" "1" "$status"
+  assert_status "1" "$status" "locked worktree exits 1"
   if grep -q "locked" "$TEST_TMP_DIR/delete.out" && grep -q "git worktree unlock" "$TEST_TMP_DIR/delete.out"; then
     test_pass "locked worktree shows git error and unlock hint"
   else
@@ -492,8 +442,8 @@ gwt_test_apply_delete_space_path() {
 
   local status=0
   gwt_test_run_real_delete "$repo" "$TEST_TMP_DIR/sp ace  abc1234 [spaced-a]" || status=$?
-  test_assert_status "worktree with space in path exits 0" "0" "$status"
-  test_assert_eq "space-path worktree removed" "0" "$([[ -d "$TEST_TMP_DIR/sp ace" ]] && echo 1 || echo 0)"
+  assert_status "0" "$status" "worktree with space in path exits 0"
+  assert_eq "0" "$([[ -d "$TEST_TMP_DIR/sp ace" ]] && echo 1 || echo 0)" "space-path worktree removed"
 
 }
 
@@ -520,18 +470,18 @@ gwt_test_worktree_status() {
   GWT_REPOSITORY_ROOT="$repo"
   local base
   base="$(gwt_base_ref)"
-  test_assert_eq "base_ref falls back to main" "main" "$base"
+  assert_eq "main" "$base" "base_ref falls back to main"
 
-  test_assert_eq "status: merged branch" "merged" \
-    "$(gwt_worktree_status "$TEST_TMP_DIR/wt-merged  abc1234 [b-merged]" "$base")"
-  test_assert_eq "status: branch with no commits" "no-commits" \
-    "$(gwt_worktree_status "$TEST_TMP_DIR/wt-empty  abc1234 [b-empty]" "$base")"
-  test_assert_eq "status: dirty unmerged branch" "dirty,unmerged" \
-    "$(gwt_worktree_status "$TEST_TMP_DIR/wt-unmerged  abc1234 [b-unmerged]" "$base")"
-  test_assert_eq "status: main checkout is clean" "clean" \
-    "$(gwt_worktree_status "$repo  abc1234 [main]" "$base")"
-  test_assert_eq "status: missing directory" "missing" \
-    "$(gwt_worktree_status "$TEST_TMP_DIR/nope  abc1234 [x]" "$base")"
+  assert_eq "merged" \
+    "$(gwt_worktree_status "$TEST_TMP_DIR/wt-merged  abc1234 [b-merged]" "$base")" "status: merged branch"
+  assert_eq "no-commits" \
+    "$(gwt_worktree_status "$TEST_TMP_DIR/wt-empty  abc1234 [b-empty]" "$base")" "status: branch with no commits"
+  assert_eq "dirty,unmerged" \
+    "$(gwt_worktree_status "$TEST_TMP_DIR/wt-unmerged  abc1234 [b-unmerged]" "$base")" "status: dirty unmerged branch"
+  assert_eq "clean" \
+    "$(gwt_worktree_status "$repo  abc1234 [main]" "$base")" "status: main checkout is clean"
+  assert_eq "missing" \
+    "$(gwt_worktree_status "$TEST_TMP_DIR/nope  abc1234 [x]" "$base")" "status: missing directory"
 
 }
 
@@ -540,21 +490,20 @@ gwt_test_display_rows() {
   local home_saved="$HOME"
   HOME="/Users/jt"
   # shellcheck disable=SC2088
-  test_assert_eq "short_path: ~ for home" "~/src/app" "$(gwt_short_path "/Users/jt/src/app")"
-  test_assert_eq "short_path: deep path keeps last two" "…/scratchpad/wt-x" \
-    "$(gwt_short_path "/private/tmp/claude/a/b/scratchpad/wt-x")"
-  test_assert_eq "short_path: short path untouched" "/tmp/wt0" "$(gwt_short_path "/tmp/wt0")"
+  assert_eq "~/src/app" "$(gwt_short_path "/Users/jt/src/app")" "short_path: ~ for home"
+  assert_eq "…/scratchpad/wt-x" \
+    "$(gwt_short_path "/private/tmp/claude/a/b/scratchpad/wt-x")" "short_path: deep path keeps last two"
+  assert_eq "/tmp/wt0" "$(gwt_short_path "/tmp/wt0")" "short_path: short path untouched"
   HOME="$home_saved"
 
   local row
   row="$(gwt_display_row "/private/tmp/a/b/c/wt-x  f13040f [feat/x]" "unmerged" 10)"
-  test_assert_eq "display_row layout" \
-    "/private/tmp/a/b/c/wt-x"$'\t'"unmerged         feat/x      f13040f  …/c/wt-x" "$row"
-  test_assert_eq "line_path recovers full path from display row" "/private/tmp/a/b/c/wt-x" \
-    "$(gwt_line_path "$row")"
+  assert_eq "/private/tmp/a/b/c/wt-x"$'\t'"unmerged         feat/x      f13040f  …/c/wt-x" "$row" "display_row layout"
+  assert_eq "/private/tmp/a/b/c/wt-x" \
+    "$(gwt_line_path "$row")" "line_path recovers full path from display row"
 
   row="$(gwt_display_row "/a/b c/d  abc1234 (detached HEAD)" "clean" 0)"
-  test_assert_eq "line_path keeps spaces via display row" "/a/b c/d" "$(gwt_line_path "$row")"
+  assert_eq "/a/b c/d" "$(gwt_line_path "$row")" "line_path keeps spaces via display row"
 
 }
 
@@ -567,38 +516,28 @@ gwt_test_countdown_navigate() {
 
 # ── Run all tests ──────────────────────────────────────────────────────
 
-main() {
-  gwt_test_parse_opts
-  gwt_test_parse_prereqs
-  gwt_test_find_repo_root
-  gwt_test_list_worktrees
-  gwt_test_generate_name
-  gwt_test_select_worktree
-  gwt_test_add_flow
-  gwt_test_delete_flow
-  gwt_test_delete_flow_multi
-  gwt_test_apply_delete_real_multi
-  gwt_test_apply_delete_real_failure
-  gwt_test_empty_flow
-  gwt_test_fzf_args
-  gwt_test_clear_prompt_line
-  gwt_test_line_path
-  gwt_test_apply_delete_dirty
-  gwt_test_apply_delete_locked
-  gwt_test_apply_delete_space_path
-  gwt_test_countdown_navigate
-  gwt_test_worktree_status
-  gwt_test_display_rows
-
-  printf '%bResults: %s passed, %s failed%s\n' \
-    "$TEST_C_GREEN" "$TEST_PASS" "$TEST_FAIL" "$TEST_C_RESET"
-
-  if ((TEST_FAIL > 0)); then
-    return 1
-  fi
-  return 0
-}
-
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
-  main "$@"
+  run_tests \
+    gwt_test_parse_opts \
+    gwt_test_parse_prereqs \
+    gwt_test_find_repo_root \
+    gwt_test_list_worktrees \
+    gwt_test_generate_name \
+    gwt_test_select_worktree \
+    gwt_test_add_flow \
+    gwt_test_delete_flow \
+    gwt_test_delete_flow_multi \
+    gwt_test_apply_delete_real_multi \
+    gwt_test_apply_delete_real_failure \
+    gwt_test_empty_flow \
+    gwt_test_fzf_args \
+    gwt_test_clear_prompt_line \
+    gwt_test_line_path \
+    gwt_test_apply_delete_dirty \
+    gwt_test_apply_delete_locked \
+    gwt_test_apply_delete_space_path \
+    gwt_test_countdown_navigate \
+    gwt_test_worktree_status \
+    gwt_test_display_rows \
+    "$@"
 fi
