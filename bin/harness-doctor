@@ -1,0 +1,166 @@
+#!/usr/bin/env bash
+# shellcheck shell=bash
+# harness-doctor — check and fix the model lists of coding harnesses that do not discover local models themselves.
+
+set -euo pipefail
+
+HD_HELPER="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/harness-doctor/models.py"
+
+# name | kind | config file (relative to $HOME)
+# kind "auto" = the harness discovers models itself; "none" = installed, not checked yet.
+HD_HARNESSES=(
+  "pi|models_json|.pi/agent/models.json"
+  "caveman|models_json|.cave/agent/models.json"
+  "opencode|opencode|.config/opencode/opencode.jsonc"
+  "opencode|opencode|.config/opencode/opencode.json"
+  "hermes|hermes|.hermes/config.yaml"
+  "qwen|qwen|.qwen/settings.json"
+  "freehand|freehand|.freehand/config.json"
+  "lumo|lumo|.lumo/providers.json"
+  "aider|aider|.aider.conf.yaml"
+  "omp|auto|.omp/agent/models.yml"
+  "continue|none|.continue/config.yaml"
+  "goose|none|.config/goose/config.yaml"
+  "vibe|none|.vibe/config.toml"
+  "kilo|none|.config/kilo/kilo.jsonc"
+  # Removed from this machine. Uncomment (and give a kind) if one comes back.
+  # "openhands|none|.openhands/settings.json"
+  # "omnigent|none|.omnigent/config.yaml"
+  # "cline|none|.cline/data/settings/providers.json"
+  # "forge|none|.forge/.forge.toml"
+)
+
+HD_RESET="" HD_DIM="" HD_HEAD="" HD_CMD="" HD_FLAG="" HD_ARG="" HD_TOOL="" HD_ERR=""
+HD_COLOR="auto" HD_COMMAND="" HD_ONLY="" HD_FIX=0
+
+hd_colors() {
+  if [[ "$HD_COLOR" == "never" ]] || { [[ "$HD_COLOR" == "auto" ]] && { [[ -n "${NO_COLOR:-}" ]] || [[ ! -t 1 ]]; }; }; then
+    return 0
+  fi
+  HD_RESET=$'\033[0m' HD_DIM=$'\033[90m' HD_HEAD=$'\033[1;33m' HD_CMD=$'\033[32m'
+  HD_FLAG=$'\033[32m' HD_ARG=$'\033[95m' HD_TOOL=$'\033[1;35m' HD_ERR=$'\033[31m'
+}
+
+# hd_line <command and flags> <placeholder> <description>
+hd_line() {
+  local pad=$((24 - ${#1} - ${#2} - (${#2} > 0)))
+  printf '  %s%s%s%s%s%s%*s%s%s%s\n' "$HD_CMD" "$1" "$HD_RESET" \
+    "${2:+ }" "$HD_ARG$2" "$HD_RESET" "$((pad > 0 ? pad : 1))" "" "$HD_DIM" "$3" "$HD_RESET"
+}
+
+hd_next() {
+  printf '\n%sNext step:%s\n' "$HD_HEAD" "$HD_RESET"
+  hd_line "$1" "" "$2"
+}
+
+hd_usage() {
+  printf '%sharness-doctor%s — keep local model lists in your coding harnesses up to date\n\n' "$HD_TOOL" "$HD_RESET"
+  printf '%sUsage:%s %sharness-doctor%s %s<command>%s [%s--only%s %sNAME%s]\n\n' \
+    "$HD_HEAD" "$HD_RESET" "$HD_TOOL" "$HD_RESET" "$HD_ARG" "$HD_RESET" \
+    "$HD_FLAG" "$HD_RESET" "$HD_ARG" "$HD_RESET"
+  printf '%sCommands:%s\n' "$HD_HEAD" "$HD_RESET"
+  hd_line "check" "" "Show what differs from the running servers (changes nothing)"
+  hd_line "--fix" "" "Apply the differences, with a backup of each file"
+  hd_line "list" "" "Show the known harnesses and their config files"
+  printf '\n%sFlags:%s\n' "$HD_HEAD" "$HD_RESET"
+  hd_line "--only" "NAME" "Limit check, --fix or list to one harness"
+  hd_line "--color, --no-color" "" "Force colour on or off"
+  hd_line "-h, --help" "" "Show this help"
+  hd_next "harness-doctor check" "See what is out of date"
+}
+
+hd_parse_opts() {
+  HD_COMMAND="" HD_ONLY="" HD_FIX=0 HD_COLOR="auto"
+  while (($#)); do
+    case "$1" in
+      check | list) HD_COMMAND="$1" ;;
+      --fix) HD_FIX=1 ;;
+      --only)
+        [[ -n "${2:-}" ]] || { printf 'harness-doctor: --only needs a name\n' >&2; return 2; }
+        HD_ONLY="$2"
+        shift
+        ;;
+      --color) HD_COLOR="always" ;;
+      --no-color) HD_COLOR="never" ;;
+      -h | --help) HD_COMMAND="help" ;;
+      *)
+        printf 'harness-doctor: unknown argument: %s\ntry: harness-doctor --help\n' "$1" >&2
+        return 2
+        ;;
+    esac
+    shift
+  done
+  if ((HD_FIX)); then
+    [[ "$HD_COMMAND" != "list" ]] || { printf 'harness-doctor: list takes no --fix\ntry: harness-doctor --fix\n' >&2; return 2; }
+    [[ "$HD_COMMAND" == "help" ]] || HD_COMMAND="check"
+  fi
+  HD_COMMAND="${HD_COMMAND:-help}"
+  if [[ -n "$HD_ONLY" ]] && ! grep -q "^$HD_ONLY|" < <(printf '%s\n' "${HD_HARNESSES[@]}"); then
+    printf 'harness-doctor: unknown harness: %s\ntry: harness-doctor list\n' "$HD_ONLY" >&2
+    return 2
+  fi
+}
+
+hd_list() {
+  local entry name kind file note
+  for entry in "${HD_HARNESSES[@]}"; do
+    IFS='|' read -r name kind file <<<"$entry"
+    [[ -z "$HD_ONLY" || "$name" == "$HD_ONLY" ]] || continue
+    case "$kind" in
+      auto) note="discovers models itself" ;;
+      none) note="not checked yet" ;;
+      freehand | lumo | aider) note="one model, checked only" ;;
+      *) note="model list synced" ;;
+    esac
+    [[ -f "$HOME/$file" ]] || note="no config file"
+    printf '  %s%-10s%s ~/%-38s %s%s%s\n' "$HD_CMD" "$name" "$HD_RESET" "$file" "$HD_DIM" "$note" "$HD_RESET"
+  done
+  hd_next "harness-doctor check" "See what is out of date"
+}
+
+hd_check() {
+  local entry name kind file status drift=0 failed=0
+  local -a args
+  for entry in "${HD_HARNESSES[@]}"; do
+    IFS='|' read -r name kind file <<<"$entry"
+    [[ -z "$HD_ONLY" || "$name" == "$HD_ONLY" ]] || continue
+    [[ "$kind" != "auto" && "$kind" != "none" && -f "$HOME/$file" ]] || continue
+    printf '%s%s%s %s~/%s%s\n' "$HD_TOOL" "$name" "$HD_RESET" "$HD_DIM" "$file" "$HD_RESET"
+    args=("$kind" "$HOME/$file")
+    ((HD_FIX)) && args+=(--fix)
+    status=0
+    python3 "$HD_HELPER" "${args[@]}" || status=$?
+    case "$status" in
+      0) ;;
+      3) drift=1 ;;
+      *) failed=1 ;;
+    esac
+  done
+  if ((failed)); then
+    printf '\n%sSome configs could not be read.%s\n' "$HD_ERR" "$HD_RESET"
+    return 1
+  fi
+  if ((drift)); then
+    hd_next "harness-doctor --fix${HD_ONLY:+ --only $HD_ONLY}" "Apply these changes"
+    return 1
+  fi
+  hd_next "harness-doctor list" "See which harnesses are covered"
+}
+
+hd_main() {
+  hd_parse_opts "$@" || return $?
+  hd_colors
+  case "$HD_COMMAND" in
+    help) hd_usage ;;
+    list) hd_list ;;
+    check)
+      command -v python3 >/dev/null 2>&1 || { printf 'harness-doctor: python3 is required\n' >&2; return 127; }
+      command -v curl >/dev/null 2>&1 || { printf 'harness-doctor: curl is required\n' >&2; return 127; }
+      hd_check
+      ;;
+  esac
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  hd_main "$@"
+fi
