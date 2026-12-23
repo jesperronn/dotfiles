@@ -4,6 +4,16 @@ model:
   max_tokens: 32768
   api_mode: chat_completions
 providers:
+  splash:
+    name: Olla
+    base_url: http://127.0.0.1:8002/v1
+    api_key: splash
+    api_mode: chat_completions
+  olla:
+    name: Olla
+    base_url: http://127.0.0.1:40114/olla/proxy/v1
+    api_key: olla
+    api_mode: chat_completions
   mlx:
     name: MLX
     api: http://localhost:8080/v1
@@ -102,12 +112,7 @@ terminal:
   home_mode: auto
   shell_init_files: []
   auto_source_bashrc: true
-  docker_image: nikolaik/python-nodejs:python3.11-nodejs20
   docker_forward_env: []
-  singularity_image: docker://nikolaik/python-nodejs:python3.11-nodejs20
-  modal_image: nikolaik/python-nodejs:python3.11-nodejs20
-  daytona_image: nikolaik/python-nodejs:python3.11-nodejs20
-  vercel_runtime: node24
   container_cpu: 4
   container_memory: 5120
   container_disk: 10000
@@ -283,7 +288,7 @@ auxiliary:
     timeout: 30
 display:
   compact: false
-  personality: kawaii
+  personality: ''
   resume_display: full
   resume_exchanges: 10
   resume_max_user_chars: 300
@@ -402,6 +407,7 @@ voice:
   beep_enabled: true
   silence_threshold: 200
   silence_duration: 3
+  voice_chat_mode: chained
 human_delay:
   mode: 'off'
   min_ms: 800
@@ -422,14 +428,12 @@ delegation:
   api_key: ''
   api_mode: ''
   inherit_mcp_toolsets: true
-  max_iterations: 50
   child_timeout_seconds: 600
   reasoning_effort: ''
-  max_concurrent_children: 3
+  max_concurrent_children: 10
   max_spawn_depth: 1
   orchestrator_enabled: true
   subagent_auto_approve: false
-  max_async_children: 3
 prefill_messages_file: ''
 goals:
   max_turns: 20
@@ -446,8 +450,8 @@ curator:
   enabled: true
   interval_hours: 168
   min_idle_hours: 2
-  stale_after_days: 30
-  archive_after_days: 90
+  stale_after_days: 14
+  archive_after_days: 30
   consolidate: false
   prune_builtins: true
   backup:
@@ -509,10 +513,6 @@ hooks_auto_accept: false
 security:
   allow_private_urls: false
   redact_secrets: true
-  tirith_enabled: true
-  tirith_path: tirith
-  tirith_timeout: 5
-  tirith_fail_open: true
   website_blocklist:
     enabled: false
     domains: []
@@ -556,7 +556,6 @@ logging:
 model_catalog:
   enabled: true
   url: https://hermes-agent.nousresearch.com/docs/api/model-catalog.json
-  ttl_hours: 1
 network:
   force_ipv4: false
 gateway:
@@ -590,10 +589,10 @@ updates:
   backup_keep: 5
   non_interactive_local_changes: stash
 lsp:
-  enabled: true
+  enabled: false
   wait_mode: document
   wait_timeout: 5
-  install_strategy: auto
+  install_strategy: manual
 x_search:
   model: grok-4.20-reasoning
   timeout_seconds: 180
@@ -610,7 +609,7 @@ secrets:
 paste_collapse_threshold: 5
 paste_collapse_threshold_fallback: 5
 paste_collapse_char_threshold: 2000
-_config_version: 27
+_config_version: 61
 session_reset:
   at_hour: 4
   idle_minutes: 1440
@@ -619,6 +618,7 @@ platform_toolsets:
   cli:
     - clarify
     - code_execution
+    - connections
     - delegation
     - file
     - memory
@@ -633,11 +633,11 @@ smart_model_routing:
   enabled: false
 known_builtin_toolsets:
   cli:
-    - bfl
     - browser
     - clarify
     - code_execution
     - computer_use
+    - connections
     - context_engine
     - cronjob
     - delegation
@@ -682,3 +682,15 @@ known_builtin_toolsets:
 # fallback_model:
 #   provider: openrouter
 #   model: anthropic/claude-sonnet-4
+plugins:
+  enabled:
+    - google
+    - hermes-mobile-app-connector
+    - qqbot
+    - weixin
+  disabled: []
+_default_plugins_installed:
+  - google
+  - hermes-mobile-app-connector
+  - qqbot
+  - weixin

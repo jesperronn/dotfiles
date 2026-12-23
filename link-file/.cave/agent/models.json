@@ -6,31 +6,16 @@
       "apiKey": "lm-studio",
       "models": [
         {
+          "id": "google/gemma-4-12b-qat"
+        },
+        {
           "id": "google/gemma-4-26b-a4b-qat"
         },
         {
-          "id": "microsoft/phi-4"
+          "id": "ornith-1.0-35b"
         },
         {
-          "id": "mistralai/devstral-small-2-2512"
-        },
-        {
-          "id": "mistralai/mistral-7b-instruct-v0.3"
-        },
-        {
-          "id": "mistralai/mistral-nemo-instruct-2407"
-        },
-        {
-          "id": "qwen/qwen2.5-coder-7b"
-        },
-        {
-          "id": "qwen/qwen3-coder-30b"
-        },
-        {
-          "id": "qwen/qwen3-coder-next"
-        },
-        {
-          "id": "qwen/qwen3.5-9b"
+          "id": "ornith-1.0-9b"
         },
         {
           "id": "qwen/qwen3.6-35b-a3b"
@@ -41,33 +26,79 @@
       "baseUrl": "http://127.0.0.1:11434/v1",
       "api": "openai-completions",
       "apiKey": "ollama",
+      "models": []
+    },
+    "omlx": {
+      "baseUrl": "http://127.0.0.1:8000/v1",
+      "api": "openai-completions",
+      "apiKey": "omlx",
       "models": [
         {
-          "id": "gemma4-claude:latest"
+          "id": "Inkling-2-Mini"
         },
         {
-          "id": "gemma4:26b"
+          "id": "Muse-Glimmer-1.5-30B-MLX-4bit",
+          "contextWindow": 1048576
         },
         {
-          "id": "gemma4:26b-mlx"
+          "id": "NVIDIA-Nemotron-3.5-Lightning-30B-A3B-MLX-4bit"
         },
         {
-          "id": "gpt-oss:20b"
+          "id": "NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp",
+          "contextWindow": 1048576
         },
         {
-          "id": "phi4:latest"
+          "id": "Qwen3.5-2B-bf16"
         },
         {
-          "id": "qwen2.5-coder-7b:latest"
+          "id": "Qwen4-35B-A3B-Dflash2"
         },
         {
-          "id": "qwen2.5-coder:7b"
+          "id": "Qwen4-35B-A3B-oQ4e-mtp"
         },
         {
-          "id": "qwen3.5:9b"
+          "id": "incoai--Qwen3.8-27B-DFlash2"
+        }
+      ]
+    },
+    "mtplx": {
+      "baseUrl": "http://127.0.0.1:8001/v1",
+      "api": "openai-completions",
+      "apiKey": "mtplx",
+      "models": [
+        {
+          "id": "mtplx-flash-next-optimized-speed"
+        }
+      ]
+    },
+    "olla": {
+      "baseUrl": "http://127.0.0.1:40114/olla/proxy/v1",
+      "api": "openai-completions",
+      "apiKey": "olla",
+      "models": [
+        {
+          "id": "Qwen3.5-2B-bf16"
         },
         {
-          "id": "qwen3.6:35b-a3b-coding-mxfp8"
+          "id": "Ornith-1.5-9B-MLX-4bit"
+        },
+        {
+          "id": "gemma-4-E4B-it-MLX-8bit"
+        },
+        {
+          "id": "Ornith-1.5-35B-A3B-MLX-4bit"
+        },
+        {
+          "id": "Qwen3.8-Flash-Next-oQ4e-mtp"
+        },
+        {
+          "id": "NVIDIA-Nemotron-3.5-Lightning-30B-A3B-MLX-4bit"
+        },
+        {
+          "id": "gemma-4-31B-it-MLX-4bit"
+        },
+        {
+          "id": "Ornith-1.5-35B-A3B-MLX-6bit"
         }
       ]
     }
