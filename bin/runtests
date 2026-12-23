@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
-# runtests — run the bin/*.test.sh files: all by default, or only the paths passed in.
+# runtests — run shell test files under bin/: all by default, or only the paths passed in.
 
 set -euo pipefail
 
@@ -52,7 +52,7 @@ test_usage() {
   fi
 
   printf 'Run executable shell test files.\n'
-  printf "With no arguments, all \`*.test.sh\` files under \`bin/\` are run.\n"
+  printf "With no arguments, all shell test files under \`bin/\` are run.\n"
   printf "Use \`--verbose\` to show per-test \`RUN\` lines from the shared test helper.\n\n"
   printf '%sUsage:%s %sbin/runtests%s [%s--verbose%s] [%s--color%s|%s--no-color%s] [%stest-file ...%s]\n\n' \
     "$section_style" "$reset_style" \
@@ -67,6 +67,7 @@ test_usage() {
   printf '  %s--no-color%s         Disable colored output.\n' "$flag_style" "$reset_style"
   printf '  %s-h, --help%s         Show this help.\n\n' "$flag_style" "$reset_style"
   printf '%sNotes:%s\n' "$section_style" "$reset_style"
+  printf "  - Default discovery includes \`*.test.sh\`, \`*_test.sh\`, and \`bin/tests/test_*.sh\`.\n"
   printf "  - Test files are executed directly, not through \`bash <file>\`.\n"
   printf "  - File headings use the same cyan runner palette as \`bin/lint\`.\n"
 }
@@ -97,7 +98,7 @@ collect_test_files() {
     return 0
   fi
 
-  find "$ROOT_DIR/bin" -type f -name '*.test.sh' | sort
+  find "$ROOT_DIR/bin" -type f \( -name '*.test.sh' -o -name '*_test.sh' -o -path '*/tests/test_*.sh' \) | sort
 }
 
 run_test_file() {
