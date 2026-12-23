@@ -5,6 +5,7 @@
 set -euo pipefail
 
 HD_HELPER="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/harness-doctor/models.py"
+HD_LINK_ROOT="${HD_LINK_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/link-file}"
 
 # name | kind | config file (relative to $HOME)
 # kind "auto" = the harness discovers models itself; "none" = installed, not checked yet.
@@ -119,12 +120,19 @@ hd_list() {
 }
 
 hd_check() {
-  local entry name kind file status drift=0 failed=0
+  local entry name kind file status drift=0 failed=0 unlinked=0
   local -a args
   for entry in "${HD_HARNESSES[@]}"; do
     IFS='|' read -r name kind file <<<"$entry"
     [[ -z "$HD_ONLY" || "$name" == "$HD_ONLY" ]] || continue
-    [[ "$kind" != "auto" && "$kind" != "none" && -f "$HOME/$file" ]] || continue
+    [[ -f "$HOME/$file" ]] || continue
+    # Harnesses that save by renaming replace the symlink; which copy wins is your call.
+    if [[ -f "$HD_LINK_ROOT/$file" && ! "$HOME/$file" -ef "$HD_LINK_ROOT/$file" ]]; then
+      printf '%s!%s ~/%s is no longer linked to dotfiles; compare: %sdiff ~/%s %s/%s%s\n' \
+        "$HD_ERR" "$HD_RESET" "$file" "$HD_CMD" "$file" "$HD_LINK_ROOT" "$file" "$HD_RESET"
+      unlinked=1
+    fi
+    [[ "$kind" != "auto" && "$kind" != "none" ]] || continue
     printf '%s%s%s %s~/%s%s\n' "$HD_TOOL" "$name" "$HD_RESET" "$HD_DIM" "$file" "$HD_RESET"
     args=("$kind" "$HOME/$file")
     ((HD_FIX)) && args+=(--fix)
@@ -142,6 +150,10 @@ hd_check() {
   fi
   if ((drift)); then
     hd_next "harness-doctor --fix${HD_ONLY:+ --only $HD_ONLY}" "Apply these changes"
+    return 1
+  fi
+  if ((unlinked)); then
+    hd_next "bin/dotfiles --check" "Merge the live edits into link-file, then relink"
     return 1
   fi
   hd_next "harness-doctor list" "See which harnesses are covered"

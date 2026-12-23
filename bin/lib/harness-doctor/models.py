@@ -228,7 +228,8 @@ KINDS = {f.__name__: f for f in (models_json, opencode, hermes, qwen, freehand, 
 
 
 def main(argv):
-    kind, path = argv[0], os.path.realpath(argv[1])  # write through dotfiles symlinks
+    kind, given = argv[0], argv[1]
+    path = os.path.realpath(given)  # write through dotfiles symlinks
     with open(path, encoding="utf-8") as f:
         old = f.read()
     new = KINDS[kind](old)
@@ -236,11 +237,11 @@ def main(argv):
         return 0
     if "--fix" not in argv:
         return 3
-    backup = f"{path}.bak.{time.strftime('%Y%m%d%H%M%S')}"
+    backup = f"{given}.bak.{time.strftime('%Y%m%d%H%M%S')}"
     shutil.copy2(path, backup)
     with open(path, "w", encoding="utf-8") as f:
         f.write(new)
-    print(f"  wrote {path} (backup {os.path.basename(backup)})")
+    print(f"  wrote {path} (backup {backup})")
     return 0
 
 

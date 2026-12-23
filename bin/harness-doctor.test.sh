@@ -11,7 +11,7 @@ TMP="$(mktemp -d)"
 cleanup_test_tmp() { rm -rf "$TMP"; }
 trap 'cleanup_test_tmp' EXIT
 
-export HOME="$TMP/home" PATH="$TMP/stub:$PATH"
+export HOME="$TMP/home" PATH="$TMP/stub:$PATH" HD_LINK_ROOT="$TMP/link-file"
 mkdir -p "$TMP/stub" "$HOME/.pi/agent" "$HOME/.config/opencode" "$HOME/.hermes"
 cat >"$TMP/stub/curl" <<'STUB'
 #!/usr/bin/env bash
@@ -110,3 +110,16 @@ has "hermes keeps the rest" "$hm" 'other: 1'
 
 run check
 status_is "second check is clean" 0
+
+mkdir -p "$HD_LINK_ROOT/.pi/agent"
+cp "$PI" "$HD_LINK_ROOT/.pi/agent/models.json"
+run check
+status_is "unlinked config exits 1" 1
+has "unlinked config is reported" "$OUT" "no longer linked"
+
+printf '%s\n' '{"providers":{"omlx":{"baseUrl":"http://127.0.0.1:8000/v1","models":[]}}}' >"$HD_LINK_ROOT/.pi/agent/models.json"
+ln -sf "$HD_LINK_ROOT/.pi/agent/models.json" "$PI"
+run --fix --only pi
+status_is "fix through a symlink exits 0" 0
+if [[ -L "$PI" ]]; then test_pass "symlink survives fix"; else test_fail "symlink replaced"; fi
+if compgen -G "$HD_LINK_ROOT/.pi/agent/*.bak.*" >/dev/null; then test_fail "backup written into link-file"; else test_pass "no backup in link-file"; fi
