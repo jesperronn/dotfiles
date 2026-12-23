@@ -78,3 +78,6 @@ link-dir/.pi/agent/*.bak.*
 link-dir/.pi/agent/sessions/
 link-dir/.pi/agent/trust.json
 /sandbox/
+
+# Claude desktop app state; lands here via ~/.claude/skills -> ~/.agents/skills
+link-dir/.agents/skills/synced/
