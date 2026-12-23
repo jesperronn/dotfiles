@@ -1,0 +1,70 @@
+{
+  "ui": {
+    "autoModeAcknowledged": true
+  },
+  "env": {
+    "QWEN_CUSTOM_API_KEY_OPENAI_HTTP_LOCALHOST_8000_V1_9E69F2D7F4E0": "DUMMY"
+  },
+  "modelProviders": {
+    "openai": [
+      {
+        "id": "Inkling-2-Mini",
+        "name": "Inkling-2-Mini",
+        "baseUrl": "http://localhost:8000/v1",
+        "envKey": "QWEN_CUSTOM_API_KEY_OPENAI_HTTP_LOCALHOST_8000_V1_9E69F2D7F4E0"
+      },
+      {
+        "id": "Muse-Glimmer-1.5-30B-MLX-4bit",
+        "name": "Muse-Glimmer-1.5-30B-MLX-4bit",
+        "baseUrl": "http://localhost:8000/v1",
+        "envKey": "QWEN_CUSTOM_API_KEY_OPENAI_HTTP_LOCALHOST_8000_V1_9E69F2D7F4E0"
+      },
+      {
+        "id": "NVIDIA-Nemotron-3.5-Lightning-30B-A3B-MLX-4bit",
+        "name": "NVIDIA-Nemotron-3.5-Lightning-30B-A3B-MLX-4bit",
+        "baseUrl": "http://localhost:8000/v1",
+        "envKey": "QWEN_CUSTOM_API_KEY_OPENAI_HTTP_LOCALHOST_8000_V1_9E69F2D7F4E0"
+      },
+      {
+        "id": "NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp",
+        "name": "NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp",
+        "baseUrl": "http://localhost:8000/v1",
+        "envKey": "QWEN_CUSTOM_API_KEY_OPENAI_HTTP_LOCALHOST_8000_V1_9E69F2D7F4E0"
+      },
+      {
+        "id": "Qwen3.5-2B-bf16",
+        "name": "Qwen3.5-2B-bf16",
+        "baseUrl": "http://localhost:8000/v1",
+        "envKey": "QWEN_CUSTOM_API_KEY_OPENAI_HTTP_LOCALHOST_8000_V1_9E69F2D7F4E0"
+      },
+      {
+        "id": "Qwen4-35B-A3B-Dflash2",
+        "name": "Qwen4-35B-A3B-Dflash2",
+        "baseUrl": "http://localhost:8000/v1",
+        "envKey": "QWEN_CUSTOM_API_KEY_OPENAI_HTTP_LOCALHOST_8000_V1_9E69F2D7F4E0"
+      },
+      {
+        "id": "Qwen4-35B-A3B-oQ4e-mtp",
+        "name": "Qwen4-35B-A3B-oQ4e-mtp",
+        "baseUrl": "http://localhost:8000/v1",
+        "envKey": "QWEN_CUSTOM_API_KEY_OPENAI_HTTP_LOCALHOST_8000_V1_9E69F2D7F4E0"
+      },
+      {
+        "id": "incoai--Qwen3.8-27B-DFlash2",
+        "name": "incoai--Qwen3.8-27B-DFlash2",
+        "baseUrl": "http://localhost:8000/v1",
+        "envKey": "QWEN_CUSTOM_API_KEY_OPENAI_HTTP_LOCALHOST_8000_V1_9E69F2D7F4E0"
+      }
+    ]
+  },
+  "security": {
+    "auth": {
+      "selectedType": "openai"
+    }
+  },
+  "model": {
+    "name": "Ornith-1.0-35B-4bit",
+    "baseUrl": "http://localhost:8000/v1"
+  },
+  "$version": 4
+}

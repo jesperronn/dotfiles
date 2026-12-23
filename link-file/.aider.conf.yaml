@@ -1,0 +1,12 @@
+# ~/.aider.conf.yaml — minimal aider config for a local LM Studio server.
+#
+# Seeded by `bin/agents-config --write` when no ~/.aider.conf.yaml exists, then
+# kept in sync with config.sh (LMS_BASE_URL / LMS_API_KEY / PREFERRED_MODEL_ID).
+# Edit config.sh and re-run `bin/agents-config --write` rather than hand-editing.
+#
+# The `openai/` prefix routes the model through aider's OpenAI-compatible client
+# (matches adapters/aider-lms.sh, which invokes `--model openai/<id>`).
+
+openai-api-base: http://127.0.0.1:1234/v1
+openai-api-key: lm-studio
+model: openai/Ornith-1.5-35B-A3B-MLX-4bit
