@@ -164,6 +164,7 @@ scenario_key() { printf '%s:%s' "$1" "${2:-}"; }
 scenario_vars() {
   case "$1" in
     run_fixture7_fix_force) echo "FIXTURE7_OUTPUT FIXTURE7_STATUS FIXTURE7_START_TMPDIR" ;;
+    run_fixture8_fix_force_lowmem) echo "FIXTURE8_OUTPUT FIXTURE8_STATUS FIXTURE8_CALLS" ;;
     run_fixture_vm_aaaa) echo "VMAAAA_OUTPUT VMAAAA_STATUS" ;;
     run_fixture[0-9]*) local n="${1#run_fixture}"; n="${n%%_*}"; echo "FIXTURE${n}_OUTPUT FIXTURE${n}_STATUS" ;;
   esac
@@ -770,6 +771,8 @@ esac
     PODMAN_TROUBLESHOOT_DOCKER_SOCKET_TEST_BIN="$stub_dir/docker_socket_rootless_test" \
     bash --noprofile --norc -c "cd '$work_dir' && '$SCRIPT_UNDER_TEST' --fix --force"
 
+  FIXTURE8_CALLS="$(cat "$work_dir/state/calls.log")"
+
   rm -rf "$work_dir"
 }
 
@@ -869,6 +872,7 @@ test_fix_refreshes_missing_stable_socket() {
 test_fix_force_recreates_low_memory_machine() {
   run_fixture8_fix_force_lowmem
   assert_status "0" "$FIXTURE8_STATUS" "podman_troubleshoot --fix --force completes successfully with a low-memory machine"
+  assert_contains "$FIXTURE8_CALLS" "--disk-size 200" "recreated machine gets the default 200 GiB disk"
 }
 
 run_fixture_vm_aaaa_uncached() {
