@@ -4,39 +4,20 @@
 
 set -euo pipefail
 
-TEST_PASS=0
-TEST_FAIL=0
-TEST_C_RESET=$'\033[0m'
-TEST_C_RED=$'\033[31m'
-TEST_C_GREEN=$'\033[32m'
-
-test_pass() {
-  printf '%b[PASS]%b %s\n' "$TEST_C_GREEN" "$TEST_C_RESET" "$1"
-  ((TEST_PASS++)) || true
-}
-
-test_fail() {
-  printf '%b[FAIL]%b %s\n' "$TEST_C_RED" "$TEST_C_RESET" "$1"
-  [[ -n "${2:-}" ]] && printf '       actual: %s\n' "$2"
-  ((TEST_FAIL++)) || true
-}
-
-assert_contains() {
-  local label="$1" haystack="$2" needle="$3"
-  if [[ "$haystack" == *"$needle"* ]]; then test_pass "$label"; else test_fail "$label (missing: $needle)" "$haystack"; fi
-}
-
-assert_not_contains() {
-  local label="$1" haystack="$2" needle="$3"
-  if [[ "$haystack" != *"$needle"* ]]; then test_pass "$label"; else test_fail "$label (unexpected: $needle)" "$haystack"; fi
-}
+DOTFILES_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck disable=SC1091
+source "$DOTFILES_ROOT/bin/lib/bash_test.sh"
 
 assert_branch_exists() {
-  if git -C "$REPO" rev-parse --verify --quiet "refs/heads/$1" > /dev/null; then test_pass "$2"; else test_fail "$2"; fi
+  local status=0
+  git -C "$REPO" rev-parse --verify --quiet "refs/heads/$1" >/dev/null || status=$?
+  assert_status 0 "$status" "$2"
 }
 
 assert_branch_missing() {
-  if ! git -C "$REPO" rev-parse --verify --quiet "refs/heads/$1" > /dev/null; then test_pass "$2"; else test_fail "$2"; fi
+  local status=0
+  git -C "$REPO" rev-parse --verify --quiet "refs/heads/$1" >/dev/null || status=$?
+  assert_not_status 0 "$status" "$2"
 }
 
 TEST_TMP_DIR="$(mktemp -d)"
@@ -123,17 +104,17 @@ run() { (cd "$REPO" && "$SCRIPT" --no-fetch --base main "$@" 2>&1); }
 test_dry_run() {
   local out
   out=$(run)
-  assert_contains "dry run: plain merge detected" "$out" "WOULD merged  [merged]"
-  assert_contains "dry run: squash merge detected" "$out" "WOULD squashed  [content-in-base]"
-  assert_contains "dry run: rebase/cherry-pick detected" "$out" "WOULD rebased"
-  assert_not_contains "dry run: unmerged branch not listed" "$out" "unmerged"
-  assert_contains "dry run: new branch at base skipped" "$out" "SKIP  newbranch"
-  assert_contains "dry run: clean worktree branch listed" "$out" "WOULD wt_clean"
-  assert_contains "dry run: dirty worktree skipped" "$out" "SKIP  wt_dirty  dirty worktree"
-  assert_contains "dry run: locked worktree skipped" "$out" "SKIP  wt_locked  locked worktree"
-  assert_contains "dry run: stale worktree metadata pruned, branch listed" "$out" "WOULD wt_stale"
-  assert_contains "dry run: detached worktree reported" "$out" "NOTE  detached worktree"
-  assert_not_contains "dry run: base branch itself not mentioned" "$out" "WOULD main"
+  assert_contains "$out" "WOULD merged  [merged]" "dry run: plain merge detected"
+  assert_contains "$out" "WOULD squashed  [content-in-base]" "dry run: squash merge detected"
+  assert_contains "$out" "WOULD rebased" "dry run: rebase/cherry-pick detected"
+  assert_not_contains "$out" "unmerged" "dry run: unmerged branch not listed"
+  assert_contains "$out" "SKIP  newbranch" "dry run: new branch at base skipped"
+  assert_contains "$out" "WOULD wt_clean" "dry run: clean worktree branch listed"
+  assert_contains "$out" "SKIP  wt_dirty  dirty worktree" "dry run: dirty worktree skipped"
+  assert_contains "$out" "SKIP  wt_locked  locked worktree" "dry run: locked worktree skipped"
+  assert_contains "$out" "WOULD wt_stale" "dry run: stale worktree metadata pruned, branch listed"
+  assert_contains "$out" "NOTE  detached worktree" "dry run: detached worktree reported"
+  assert_not_contains "$out" "WOULD main" "dry run: base branch itself not mentioned"
   assert_branch_exists squashed "dry run: nothing deleted"
 }
 
@@ -151,16 +132,16 @@ EOS
 test_interactive() {
   local out status=0
   (cd "$REPO" && GIT_PRUNABLE_FZF=nonexistent-fzf "$SCRIPT" --no-fetch --base main -i > /dev/null 2>&1) || status=$?
-  if [[ $status -ne 0 ]]; then test_pass "interactive without fzf fails"; else test_fail "interactive without fzf fails"; fi
+  assert_not_status 0 "$status" "interactive without fzf fails"
   assert_branch_exists squashed "interactive without fzf: nothing deleted"
 
   make_fzf_stub
   out=$(cd "$REPO" && GIT_PRUNABLE_FZF="$FZF_STUB" FZF_STUB_PICK='' "$SCRIPT" --no-fetch --base main -i 2>&1)
-  assert_contains "interactive: empty selection reported" "$out" "nothing selected"
+  assert_contains "$out" "nothing selected" "interactive: empty selection reported"
   assert_branch_exists squashed "interactive: empty selection deletes nothing"
 
   out=$(cd "$REPO" && GIT_PRUNABLE_FZF="$FZF_STUB" FZF_STUB_PICK='squashed|wt_clean' "$SCRIPT" --no-fetch --base main -i 2>&1)
-  assert_contains "interactive: selected branch deleted" "$out" "DEL   squashed"
+  assert_contains "$out" "DEL   squashed" "interactive: selected branch deleted"
   assert_branch_missing squashed "interactive: squashed gone"
   assert_branch_missing wt_clean "interactive: multi-select deletes second branch and its worktree"
   assert_branch_exists merged "interactive: unselected branch kept"
@@ -169,19 +150,19 @@ test_interactive() {
 test_apply() {
   local out
   out=$(run --yes)
-  assert_contains "apply: deletion reported" "$out" "DEL   merged"
+  assert_contains "$out" "DEL   merged" "apply: deletion reported"
   assert_branch_missing merged "apply: merged branch deleted"
   assert_branch_missing squashed "apply: squash-merged branch deleted"
-  assert_branch_missing rebased "apply: rebased branch deleted"
+  assert_branch_missing rebased "apply: squash-merged branch deleted"
   assert_branch_missing wt_clean "apply: clean worktree branch deleted"
   assert_branch_missing wt_stale "apply: stale worktree branch deleted"
   assert_branch_exists unmerged "apply: unmerged branch kept"
   assert_branch_exists newbranch "apply: new branch at base kept"
   assert_branch_exists wt_dirty "apply: dirty worktree branch kept"
   assert_branch_exists wt_locked "apply: locked worktree branch kept"
-  if [[ ! -d "$TEST_TMP_DIR/wt_clean" ]]; then test_pass "apply: clean worktree directory removed"; else test_fail "apply: clean worktree directory removed"; fi
-  if [[ -f "$TEST_TMP_DIR/wt_dirty/untracked.txt" ]]; then test_pass "apply: dirty worktree contents untouched"; else test_fail "apply: dirty worktree contents untouched"; fi
-  assert_contains "apply: recovery log records branch" "$(cat "$REPO/.git/prunable.log")" " squashed "
+  assert_eq "0" "$([[ -d "$TEST_TMP_DIR/wt_clean" ]] && echo 1 || echo 0)" "apply: clean worktree directory removed"
+  assert_eq "1" "$([[ -f "$TEST_TMP_DIR/wt_dirty/untracked.txt" ]] && echo 1 || echo 0)" "apply: dirty worktree contents untouched"
+  assert_contains "$(cat "$REPO/.git/prunable.log")" " squashed " "apply: recovery log records branch"
 }
 
 test_gone_unmerged() {
@@ -196,7 +177,7 @@ test_gone_unmerged() {
   g update-ref -d refs/remotes/origin/gonework
   local out
   out=$(run)
-  assert_contains "gone but unmerged: flagged KEEP" "$out" "KEEP  gonework"
+  assert_contains "$out" "KEEP  gonework" "gone but unmerged: flagged KEEP"
 }
 
 test_dangling_origin_head() {
@@ -204,27 +185,26 @@ test_dangling_origin_head() {
   g symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/master
   local out
   out=$(cd "$REPO" && "$SCRIPT" --no-fetch 2>&1)
-  assert_contains "dangling origin/HEAD falls back to main" "$out" "base: main"
+  assert_contains "$out" "base: main" "dangling origin/HEAD falls back to main"
   g symbolic-ref --delete refs/remotes/origin/HEAD
 }
 
 test_bad_base() {
   local status=0
   (cd "$REPO" && "$SCRIPT" --no-fetch --base nope > /dev/null 2>&1) || status=$?
-  if [[ $status -ne 0 ]]; then test_pass "unknown base exits non-zero"; else test_fail "unknown base exits non-zero"; fi
+  assert_not_status 0 "$status" "unknown base exits non-zero"
 }
 
 main() {
   build_repo
-  test_dry_run
-  test_interactive
-  test_apply
-  test_gone_unmerged
-  test_dangling_origin_head
-  test_bad_base
-
-  printf '%bResults: %s passed, %s failed%s\n' "$TEST_C_GREEN" "$TEST_PASS" "$TEST_FAIL" "$TEST_C_RESET"
-  ((TEST_FAIL == 0))
+  run_tests \
+    test_dry_run \
+    test_interactive \
+    test_apply \
+    test_gone_unmerged \
+    test_dangling_origin_head \
+    test_bad_base \
+    "$@"
 }
 
 main "$@"
