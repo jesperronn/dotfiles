@@ -2,6 +2,13 @@
 
 Detail lives in `~/.agents/notes/` — open a linked note only when it applies.
 
+## Orchestration: delegate to subagents by default
+
+- When a task splits into independent units of work, delegate them to subagents instead of doing it all inline.
+- Run execution subagents on a cheaper model than the orchestrator; keep the top-tier model for planning, review and judging their output.
+- Delegate to a local-model subagent (pi, omp, opencode against a local runtime) only for simple tasks, and only once the connection is tested and working.
+- The orchestrator verifies delegated work; never relay a subagent's self-report as fact.
+
 ## Git & commits
 
 - Conventional commits: `type(scope): subject`.
@@ -20,9 +27,14 @@ Detail lives in `~/.agents/notes/` — open a linked note only when it applies.
 - Keep checks reproducible by maintainers without conversation context.
 - After editing files, run checks on the touched paths before calling the change done.
 
+## Linting
+
+- Every project has a `bin/lint` (or equivalent) that takes any number of file/directory paths, supports `--autofix`, and lints the whole project with no args. If it is missing, add a minimal one rather than skipping lint.
+
 ## Tooling
 
 - macOS: use `gsed` instead of BSD `sed` when `which gsed` succeeds (BSD sed breaks on `\n` in replacements with `-i`).
+- If a sed command fails, edit the file with the file editor instead of retrying sed variations.
 
 ## Memory Bank
 

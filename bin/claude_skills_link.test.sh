@@ -57,3 +57,18 @@ new_home collision
 mkdir -p "$TEST_HOME/.claude/skills/synced" "$TEST_HOME/.agents/skills/synced"
 output="$(run_init)"
 assert_true "does not overwrite an existing shared synced/" test "${output%% *}" = error
+
+instructions_linked() { [[ "$(readlink "$TEST_HOME/.claude/CLAUDE.md")" == "$TEST_HOME/.agents/AGENTS.md" ]]; }
+
+new_home instructions
+touch "$TEST_HOME/.claude/CLAUDE.md"
+run_init >/dev/null
+assert_true "replaces an empty CLAUDE.md with the link" instructions_linked
+run_init >/dev/null
+assert_true "second run keeps the CLAUDE.md link" instructions_linked
+
+new_home own_instructions
+printf 'local rule\n' >"$TEST_HOME/.claude/CLAUDE.md"
+output="$(run_init)"
+assert_true "reports a CLAUDE.md with content" grep -q '^error .*CLAUDE.md' <<<"$output"
+assert_true "keeps its content" grep -qx 'local rule' "$TEST_HOME/.claude/CLAUDE.md"

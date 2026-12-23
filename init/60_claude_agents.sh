@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Link ~/.claude/skills → ~/.agents/skills so Claude Code picks up shared skills
+# Link ~/.claude/{skills,CLAUDE.md} to ~/.agents so Claude Code picks up the
+# shared skills and instructions.
 
 _target="$HOME/.claude/skills"
 _source="$HOME/.agents/skills"
@@ -19,6 +20,18 @@ else
   mkdir -p "$HOME/.claude"
   ln -sfn "$_source" "$_target"
   e_success "Linked $HOME/.claude/skills → $HOME/.agents/skills"
+fi
+
+_target="$HOME/.claude/CLAUDE.md"
+_source="$HOME/.agents/AGENTS.md"
+
+# An empty CLAUDE.md is safe to replace; one with content is not.
+if [[ -s "$_target" && ! -L "$_target" ]]; then
+  e_error "$HOME/.claude/CLAUDE.md has content — merge it into ~/.agents/AGENTS.md and remove it first."
+else
+  mkdir -p "$HOME/.claude"
+  ln -sfn "$_source" "$_target"
+  e_success "Linked $HOME/.claude/CLAUDE.md → $HOME/.agents/AGENTS.md"
 fi
 
 unset _target _source
