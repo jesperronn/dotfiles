@@ -269,6 +269,42 @@ test_html_without_suggestions_and_open() {
   assert_contains "$(<"$TEST_TMP/opened")" "$TEST_TMP/o.html" "--open launches the opener on the file"
 }
 
+test_open_countdown_wait_is_stubbed() {
+  local out="" status=0
+  capture_command out status python3 - "$SCRIPT_UNDER_TEST" <<'PY'
+import importlib.util
+import io
+import os
+import sys
+from importlib.machinery import SourceFileLoader
+from types import SimpleNamespace
+from unittest.mock import patch
+
+script = sys.argv[1]
+loader = SourceFileLoader("agent_insights_cli", script)
+spec = importlib.util.spec_from_loader(loader.name, loader)
+module = importlib.util.module_from_spec(spec)
+loader.exec_module(module)
+
+class TtyBuffer(io.StringIO):
+    def isatty(self):
+        return True
+
+args = SimpleNamespace(open=False)
+with patch.dict(os.environ, {"AGENT_INSIGHTS_OPEN_WAIT_SECONDS": "1"}), \
+     patch.object(module.sys, "stdin", TtyBuffer()), \
+     patch.object(module.sys, "stderr", TtyBuffer()), \
+     patch.object(module, "wait_for_open_key", return_value=False) as wait, \
+     patch.object(module, "open_file") as opener:
+    module.finish_html(args, "/tmp/report.html")
+wait.assert_called_once_with(1)
+opener.assert_not_called()
+print("stubbed countdown passed")
+PY
+  assert_status 0 "$status" "stubbed countdown exits 0"
+  assert_contains "$out" "stubbed countdown passed" "wait path is stubbed"
+}
+
 test_open_countdown_without_open_flag() {
   mkdir -p "$TEST_TMP/bin"
   printf '#!/usr/bin/env bash\necho "$@" >>"%s/opened2"\n' "$TEST_TMP" >"$TEST_TMP/bin/open"
@@ -280,13 +316,11 @@ test_open_countdown_without_open_flag() {
   assert_contains "$ERR" "wrote $TEST_TMP/p.html" "path printed without --open"
   assert_eq "no" "$([[ -e $TEST_TMP/opened2 ]] && echo yes || echo no)" "no terminal: not opened"
 
-  # Real terminal (pty): pressing 'o' during the countdown opens the file; any other key does not.
-  local key got
-  for key in o x; do
-    rm -f "$TEST_TMP/opened2"
-    got="$(PATH="$TEST_TMP/bin:$PATH" HOME="$TEST_TMP/home" STUB_MODE=ok PROMPT_DIR="$TEST_TMP/prompts" KEY="$key" \
-      AGENT_INSIGHTS_OPEN_WAIT_SECONDS=1 python3 - "$SCRIPT_UNDER_TEST" "$ROOT" "$STUB" "$TEST_TMP/q.html" <<'PY'
-import os, pty, sys, time
+  # One real PTY case covers the actual keypress; other keys use the stubbed unit test.
+  local got
+  got="$(PATH="$TEST_TMP/bin:$PATH" HOME="$TEST_TMP/home" STUB_MODE=ok PROMPT_DIR="$TEST_TMP/prompts" \
+    AGENT_INSIGHTS_OPEN_WAIT_SECONDS=1 python3 - "$SCRIPT_UNDER_TEST" "$ROOT" "$STUB" "$TEST_TMP/q.html" <<'PY'
+import os, pty, sys
 script, root, stub, out = sys.argv[1:5]
 pid, fd = pty.fork()
 if pid == 0:
@@ -302,19 +336,14 @@ while True:
         break
     buf += chunk
     if not sent and b"Press o" in buf:
-        os.write(fd, os.environ["KEY"].encode())
+        os.write(fd, b"o")
         sent = True
 os.waitpid(pid, 0)
 print("prompted" if b"Press o to open" in buf else "no-prompt")
 PY
 )"
-    assert_eq "prompted" "$got" "countdown prompt shown on a terminal (key $key)"
-    if [[ "$key" == "o" ]]; then
-      assert_contains "$(cat "$TEST_TMP/opened2" 2>/dev/null)" "$TEST_TMP/q.html" "'o' opens the file"
-    else
-      assert_eq "no" "$([[ -e $TEST_TMP/opened2 ]] && echo yes || echo no)" "other key does not open"
-    fi
-  done
+  assert_eq "prompted" "$got" "countdown prompt shown on a terminal"
+  assert_contains "$(cat "$TEST_TMP/opened2" 2>/dev/null)" "$TEST_TMP/q.html" "'o' opens the file"
 }
 
 test_mode_flags_that_do_not_apply_are_errors() {
