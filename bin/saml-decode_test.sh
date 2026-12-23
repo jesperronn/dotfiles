@@ -15,8 +15,9 @@ BIN="$SCRIPT_DIR/bin/saml-decode"
 # Generate everything at test time with python3 (cryptography is available).
 FIXTURES="$(mktemp -d)"
 trap 'rm -rf "$FIXTURES"' EXIT
+KEY="$SCRIPT_DIR/bin/tests/saml-decode-test-key.pem"
 
-python3 - "$FIXTURES" <<'PY'
+python3 - "$FIXTURES" "$KEY" <<'PY'
 import base64, os, sys, zlib, urllib.parse
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa, padding as asym_padding
@@ -54,12 +55,8 @@ inner = ('<saml2p:Response xmlns:saml2p="urn:oasis:names:tc:SAML:2.0:protocol" '
          '<saml2:Issuer>urn:inner-assertion</saml2:Issuer>'
          '</saml2p:Response>')
 
-priv = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-pem = priv.private_bytes(
-    encoding=serialization.Encoding.PEM,
-    format=serialization.PrivateFormat.PKCS8,
-    encryption_algorithm=serialization.NoEncryption())
-open(os.path.join(d, 'key.pem'), 'wb').write(pem)
+with open(sys.argv[2], 'rb') as key_file:
+    priv = serialization.load_pem_private_key(key_file.read(), password=None)
 
 mod = priv.public_key().public_numbers().n
 exp = priv.public_key().public_numbers().e
@@ -98,7 +95,6 @@ REDIRECT="$(cat "$FIXTURES/redirect.txt")"
 BARE="$(cat "$FIXTURES/bare.txt")"
 POST="$(cat "$FIXTURES/post.txt")"
 ENC_URL="$(cat "$FIXTURES/enc_url.txt")"
-KEY="$FIXTURES/key.pem"
 
 # ── Tests ─────────────────────────────────────────────────────────────────────
 
@@ -191,13 +187,18 @@ PY
 }
 
 test_fetch_follows_redirect() {
-  # A URL passed positionally (or via stdin) with no inline SAML payload is
-  # fetched over HTTP, redirects followed, and decoded from the final URL.
-  local dir server port url out status
-  dir="$(mktemp -d)"
-  python3 - "$dir" <<'PY' &
-import base64, http.server, threading, time, zlib, urllib.parse, sys
-d = sys.argv[1]
+  # Fetch through a loopback server, then shut it down in the same process.
+  local out="" status=0
+  capture_command out status python3 - "$BIN" <<'PY'
+import base64
+import http.server
+import subprocess
+import sys
+import threading
+import urllib.parse
+import zlib
+
+bin_path = sys.argv[1]
 xml = ('<saml2p:AuthnRequest xmlns:saml2p="urn:oasis:names:tc:SAML:2.0:protocol" '
        'xmlns:saml2="urn:oasis:names:tc:SAML:2.0:assertion" ID="_req1" Version="2.0" '
        'ProtocolBinding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect" '
@@ -206,30 +207,39 @@ xml = ('<saml2p:AuthnRequest xmlns:saml2p="urn:oasis:names:tc:SAML:2.0:protocol"
        '</saml2p:AuthnRequest>')
 b64 = base64.b64encode(zlib.compress(xml.encode())).decode()
 final = "/final?SAMLRequest=" + urllib.parse.quote(b64) + "&RelayState=abc-123"
+
 class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path.startswith("/final"):
-            self.send_response(200); self.end_headers(); self.wfile.write(b"ok")
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"ok")
         else:
-            self.send_response(302); self.send_header("Location", final); self.end_headers()
-    def log_message(self, *a): pass
+            self.send_response(302)
+            self.send_header("Location", final)
+            self.end_headers()
+
+    def log_message(self, *args):
+        pass
+
 srv = http.server.HTTPServer(("127.0.0.1", 0), H)
-port = srv.server_address[1]
-threading.Thread(target=srv.serve_forever, daemon=True).start()
-open(d + "/port", "w").write(str(port))
-time.sleep(3600)
+thread = threading.Thread(target=srv.serve_forever, daemon=True)
+thread.start()
+try:
+    result = subprocess.run(
+        [bin_path, f"http://127.0.0.1:{srv.server_address[1]}/redirect"],
+        capture_output=True,
+        text=True,
+    )
+    sys.stdout.write(result.stdout)
+    sys.stderr.write(result.stderr)
+    status = result.returncode
+finally:
+    srv.shutdown()
+    srv.server_close()
+    thread.join()
+sys.exit(status)
 PY
-  server=$!
-  for _ in $(seq 1 50); do
-    if [ -s "$dir/port" ]; then break; fi
-    sleep 0.1
-  done
-  port="$(cat "$dir/port")"
-  url="http://127.0.0.1:$port/redirect"
-  capture_command out status "$BIN" "$url"
-  kill "$server" 2>/dev/null || true
-  wait "$server" 2>/dev/null || true
-  rm -rf "$dir"
 
   assert_status 0 "$status" "URL positional exits 0"
   assert_contains "$out" "Decoded SAMLRequest" "decodes fetched payload"
