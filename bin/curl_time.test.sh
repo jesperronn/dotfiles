@@ -32,25 +32,6 @@ reset_curl_stub() {
   _curl_stub_exit_code=0
 }
 
-# shellcheck disable=SC2329
-curl() {
-  case "$_curl_stub_mode" in
-  success)
-    printf '%s' "$_curl_stub_response"
-    ;;
-  fail)
-    printf '%s' "$_curl_stub_response"
-    ;;
-  error)
-    printf '%s' "$_curl_stub_output" >&2
-    return "$_curl_stub_exit_code"
-    ;;
-  timeout)
-    return 28
-    ;;
-  esac
-}
-
 stub_curl_success() {
   reset_curl_stub
   _curl_stub_mode="success"
@@ -71,12 +52,12 @@ stub_curl_timing() {
 
 stub_curl_multi() {
   reset_curl_stub
-  _curl_stub_mode="success"
+  _curl_stub_mode="multi"
 }
 
 stub_curl_multi_urls() {
   reset_curl_stub
-  _curl_stub_mode="success"
+  _curl_stub_mode="multi_urls"
 }
 
 stub_curl_error() {
@@ -93,23 +74,28 @@ stub_curl_timeout() {
 
 # Helper: build the curl response for a set of URLs (for multi-URL stubs).
 _curl_stub_responses=()
-_curl_stub_url_index=0
 
 stub_curl_multi_set() {
+  _curl_stub_mode="multi"
   _curl_stub_responses=("$@")
-  _curl_stub_url_index=0
 }
 
-# Override curl for multi-URL tests to cycle through responses.
+# curl stub for all test modes.
 curl() {
   case "$_curl_stub_mode" in
+  success|fail)
+    printf '%s' "$_curl_stub_response"
+    ;;
   multi)
-    if [[ $_curl_stub_url_index -lt ${#_curl_stub_responses[@]} ]]; then
-      printf '%s' "${_curl_stub_responses[$_curl_stub_url_index]}"
-      _curl_stub_url_index=$((_curl_stub_url_index + 1))
-    else
-      printf '%s' "${_curl_stub_responses[-1]}"
-    fi
+    local url_arg="${*: -1}"
+    local response
+    for response in "${_curl_stub_responses[@]}"; do
+      if [[ "$response" == *"|$url_arg|"* ]]; then
+        printf '%s' "$response"
+        return 0
+      fi
+    done
+    printf '%s' "${_curl_stub_responses[-1]}"
     ;;
   multi_urls)
     # Last positional arg is the URL; build response from it.
@@ -251,11 +237,12 @@ test_help_flag_short() {
 test_timing_values() {
   reset_curl_stub
   stub_curl_timing
-  local output
+  local output normalized
   capture_command output status run_main_isolated "https://example.com" || true
-  assert_contains "$output" "Total: 500 ms" "Total timing correct"
-  assert_contains "$output" "TTFB: 250 ms" "TTFB timing correct"
-  assert_contains "$output" "DNS: 50 ms" "DNS timing correct"
+  normalized="$(printf '%s' "$output" | sed $'s/\033\[[0-9;]*m//g' | tr -s '[:space:]' ' ')"
+  assert_contains "$normalized" "Total: 500 ms" "Total timing correct"
+  assert_contains "$normalized" "TTFB: 250 ms" "TTFB timing correct"
+  assert_contains "$normalized" "DNS: 50 ms" "DNS timing correct"
 }
 
 test_connection_refused() {
