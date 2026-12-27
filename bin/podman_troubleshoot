@@ -19,7 +19,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 #                          missing) and converge its state, then exit. See init_machine().
 #       --fix              Prompt before each recovery step and apply fixes.
 #                          Also recreates the machine if its memory is at or below
-#                          PODMAN_TROUBLESHOOT_MIN_MEMORY_MB.
+#                          PODMAN_TROUBLESHOOT_MIN_MEMORY_MB, and grows its disk
+#                          (stopping it) if smaller than
+#                          PODMAN_TROUBLESHOOT_MACHINE_DISK_GB.
 #       --force            Skip prompts when --fix is set.
 #       --verbose          Show progress for long-running checks.
 #       --log-health       Log health check failures to a file.
@@ -52,8 +54,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 #                         CPUs for a machine created via --init or a --fix recreate
 #                         (default: 9).
 #   PODMAN_TROUBLESHOOT_MACHINE_DISK_GB
-#                         Disk size (GiB) for a machine created via --init or a
-#                         --fix recreate (default: 200).
+#                         Wanted disk size (GiB): used when creating a machine,
+#                         and a smaller disk is reported and grown by --fix
+#                         (default: 200).
 #   PODMAN_TROUBLESHOOT_STABILITY_SLEEP_SECONDS
 #                         Gap between the two `podman ps` probes used to detect
 #                         post-boot runtime instability (default: 10).
@@ -710,6 +713,50 @@ machine_memory_mb() {
   podman_control machine inspect "$machine_name" --format '{{.Resources.Memory}}' 2>/dev/null || true
 }
 
+machine_disk_gb() {
+  local machine_name="$1"
+  podman_control machine inspect "$machine_name" --format '{{.Resources.DiskSize}}' 2>/dev/null || true
+}
+
+machine_disk_too_small() {
+  local disk_gb="$1"
+  [[ "$disk_gb" =~ ^[0-9]+$ ]] && (( disk_gb < MACHINE_DISK_GB ))
+}
+
+# Reports a disk smaller than MACHINE_DISK_GB, and a nearly full /var in the VM.
+check_machine_disk() {
+  log_section "Machine Disk"
+
+  local machine_name="" disk_gb="" output="" status=0 used=""
+
+  machine_name="$(podman_current_machine_name || true)"
+  if [[ -z "$machine_name" ]]; then
+    log_action "no Podman machine could be resolved; skipping disk inspection"
+    return 0
+  fi
+
+  disk_gb="$(machine_disk_gb "$machine_name")"
+  if machine_disk_too_small "$disk_gb"; then
+    FAILURES=$((FAILURES + 1))
+    log_troubleshoot "machine disk is ${disk_gb}GiB, smaller than the wanted ${MACHINE_DISK_GB}GiB"
+    printf '    next: run %s --fix (stops running containers; a disk cannot be shrunk again)\n' "$SCRIPT_NAME"
+  elif [[ "$disk_gb" =~ ^[0-9]+$ ]]; then
+    log_ok "machine disk is ${disk_gb}GiB"
+  fi
+
+  capture_command_with_timeout output status 15 podman machine ssh 'df -P /var'
+  used="$(printf '%s\n' "$output" | awk 'END { sub(/%$/, "", $5); print $5 }')"
+  [[ $status -eq 0 && "$used" =~ ^[0-9]+$ ]] || return 0
+  if (( used >= 90 )); then
+    FAILURES=$((FAILURES + 1))
+    log_troubleshoot "VM disk is ${used}% full"
+    printf '    next: review usage with: podman system df\n'
+    printf '    next: remove images no container uses with: podman image prune -a\n'
+  else
+    log_ok "VM disk is ${used}% full"
+  fi
+}
+
 # Creates the tracked Podman machine if missing (using MACHINE_CPUS/MACHINE_MEMORY_MB),
 # then converges it to rootless, refreshes the stable socket, and allows port 389.
 # Inlined from the former bin/podman_machine_init so --init and the --fix low-memory
@@ -830,6 +877,17 @@ connection: $connection_name"
       "stop $machine_name and run podman machine set --rootful=false" \
       bash -lc "podman machine stop '$machine_name' && podman machine set --rootful=false '$machine_name'"
     connection_name="$machine_name"
+  fi
+
+  local current_disk_gb
+  current_disk_gb="$(machine_disk_gb "$machine_name")"
+  # Grown while stopped; the start step below brings the machine back up.
+  if machine_disk_too_small "$current_disk_gb"; then
+    log_troubleshoot "machine $machine_name disk is ${current_disk_gb}GiB (< ${MACHINE_DISK_GB}GiB)"
+    run_fix_step \
+      "machine disk grown to ${MACHINE_DISK_GB}GiB" \
+      "grow the $machine_name disk to ${MACHINE_DISK_GB}GiB (stops the machine and running containers; cannot be shrunk again)" \
+      bash -c "podman machine stop '$machine_name' 2>/dev/null; podman machine set --disk-size '$MACHINE_DISK_GB' '$machine_name'"
   fi
 
   local machine_started=0
@@ -2097,6 +2155,7 @@ run_main() {
   check_container_https_egress
   check_vm_registry_ips
   check_vm_runtime_state
+  check_machine_disk
   check_registry_auth_state
   check_pull_target_image
   print_recovery_hints

@@ -693,6 +693,8 @@ case "$1" in
           printf "%s\n" "$sock"
         elif [[ "$5" == "{{.Resources.Memory}}" ]]; then
           cat "$memory_file"
+        elif [[ "$5" == "{{.Resources.DiskSize}}" ]]; then
+          printf "100\n"
         else
           printf "{\"Name\":\"podman-machine-default\",\"Rootful\":false}\n"
         fi
@@ -873,6 +875,7 @@ test_fix_force_recreates_low_memory_machine() {
   run_fixture8_fix_force_lowmem
   assert_status "0" "$FIXTURE8_STATUS" "podman_troubleshoot --fix --force completes successfully with a low-memory machine"
   assert_contains "$FIXTURE8_CALLS" "--disk-size 200" "recreated machine gets the default 200 GiB disk"
+  assert_contains "$FIXTURE8_CALLS" "machine set --disk-size 200 podman-machine-default" "fix grows a disk smaller than wanted"
 }
 
 run_fixture_vm_aaaa_uncached() {
@@ -904,6 +907,17 @@ fi
 exec "$(dirname "$0")/podman.real" "$@"
 '
   fi
+  if [[ "$mode" == "smalldisk" ]]; then
+    mv "$stub_dir/podman" "$stub_dir/podman.real"
+    write_stub "$stub_dir/podman" '
+if [[ "${1:-}" == machine && "${2:-}" == inspect && "${5:-}" == *DiskSize* ]]; then echo 100; exit 0; fi
+if [[ "${1:-}" == machine && "${2:-}" == ssh && "${3:-}" == "df -P /var" ]]; then
+  printf "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/vda4 100 95 5 95%% /var\n"
+  exit 0
+fi
+exec "$(dirname "$0")/podman.real" "$@"
+'
+  fi
   write_fast_rootless_test_stub "$stub_dir/docker_socket_rootless_test"
 
   capture_command VMAAAA_OUTPUT VMAAAA_STATUS env \
@@ -923,6 +937,12 @@ test_vm_aaaa_failure_is_reported_with_gvproxy_hint() {
   run_fixture_vm_aaaa broken
   assert_contains "$VMAAAA_OUTPUT" "[TROUBLESHOOT] VM resolver fails AAAA queries" "AAAA failure is surfaced as a troubleshooting issue"
   assert_contains "$VMAAAA_OUTPUT" "GODEBUG" "hint names the GODEBUG netdns cause"
+}
+
+test_small_full_disk_is_reported() {
+  run_fixture_vm_aaaa smalldisk
+  assert_contains "$VMAAAA_OUTPUT" "machine disk is 100GiB, smaller than the wanted 200GiB" "small disk is reported"
+  assert_contains "$VMAAAA_OUTPUT" "VM disk is 95% full" "nearly full disk is reported"
 }
 
 test_long_socket_path_is_reported_with_tmpdir_hint() {
@@ -971,6 +991,7 @@ if (( $# == 0 )); then
   scenario_start run_fixture_vm_aaaa healthy
   scenario_start run_fixture_vm_aaaa broken
   scenario_start run_fixture_vm_aaaa longsock
+  scenario_start run_fixture_vm_aaaa smalldisk
 fi
 
 run_tests "$@"
