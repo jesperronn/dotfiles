@@ -14,6 +14,7 @@ set -u
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../" && pwd)"
 BBPR="${SCRIPT_DIR}/bin/bbpr"
 DEAD_URL="http://127.0.0.1:1/" # nothing listens here -> instant connection refused
+export BITBUCKET_TOKEN=test-token  # keeps bbpr from asking 1Password
 
 # Color codes for output
 RED='\033[0;31m'
@@ -40,12 +41,10 @@ test_exit_code() {
   if [[ "$exit_code" -eq "$expected" ]]; then
     echo -e "${GREEN}✓${NC} $test_name"
     ((PASS_COUNT++))
-    echo "$output"
   else
     echo -e "${RED}✗${NC} $test_name (expected exit code $expected, got $exit_code)"
     echo "  Output: $output"
     ((FAIL_COUNT++))
-    echo "$output"
   fi
 }
 

@@ -11,6 +11,7 @@ TEST_COLOR_MODE="auto"
 TEST_VERBOSE=0
 TEST_REQUESTED_FILES=()
 TEST_FILES=()
+TEST_OP_GUARD_DIR=""
 
 TEST_C_RESET=$'\033[0m'
 TEST_C_BOLD=$'\033[1m'
@@ -117,7 +118,31 @@ run_test_file() {
     return 1
   fi
 
-  BASH_TEST_VERBOSE="$verbose" "$test_file"
+  local status=0
+  BASH_TEST_VERBOSE="$verbose" "$test_file" || status=$?
+
+  if [[ -n "$TEST_OP_GUARD_DIR" && -s "$TEST_OP_GUARD_DIR/calls" ]]; then
+    color_print "$TEST_C_RED" "[FAIL] test called the 1Password CLI; mock it:" >&2
+    cat "$TEST_OP_GUARD_DIR/calls" >&2
+    rm "$TEST_OP_GUARD_DIR/calls"
+    return 1
+  fi
+
+  return "$status"
+}
+
+# Put a fake `op` first on PATH so no test can reach 1Password.
+# Tests that need `op` prepend their own stub, which wins over this one.
+install_op_guard() {
+  TEST_OP_GUARD_DIR="$(mktemp -d)"
+  cat >"$TEST_OP_GUARD_DIR/op" <<'STUB'
+#!/bin/sh
+echo "op $*" >>"$(dirname "$0")/calls"
+echo "op is blocked during tests" >&2
+exit 1
+STUB
+  chmod +x "$TEST_OP_GUARD_DIR/op"
+  export PATH="$TEST_OP_GUARD_DIR:$PATH"
 }
 
 test_parse_opts() {
@@ -167,6 +192,9 @@ run_main() {
     printf 'No test files found.\n' >&2
     return 1
   fi
+
+  install_op_guard
+  trap 'rm -rf "$TEST_OP_GUARD_DIR"' EXIT
 
   for test_file in "${TEST_FILES[@]}"; do
     if ! run_test_file "$test_file" "$TEST_VERBOSE"; then

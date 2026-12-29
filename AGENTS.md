@@ -13,7 +13,7 @@
 ## Bash test rules
 
 - New/changed script in `bin/` gets a colocated `bin/<name>.test.sh`, `chmod +x`.
-- Hermetic: no network, no real host state. Stub `podman`/`curl` in a dir prepended to `PATH` (pattern: `bin/npmscout.test.sh`).
+- Hermetic: no network, no real host state, no 1Password (`bin/runtests` fails any test file that calls the real `op`). Stub `podman`/`curl` in a dir prepended to `PATH` (pattern: `bin/npmscout.test.sh`).
 - Make sleep/wait durations configurable env vars, set to `0` in tests (e.g. `PODMAN_TROUBLESHOOT_STABILITY_SLEEP_SECONDS=0`).
 - Define a local `cleanup_test_tmp()` + `trap 'cleanup_test_tmp' EXIT`.
 - Target under ~1s per test file;
