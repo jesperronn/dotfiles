@@ -12,16 +12,20 @@ source bin/lib/bash_test.sh
 BIN="$SCRIPT_DIR/bin/saml-decode"
 
 # ── Fixtures ──────────────────────────────────────────────────────────────────
-# Generate everything at test time with python3 (cryptography is available).
+# Generate everything at test time with python3. Only decrypting needs the
+# third-party 'cryptography' package; that test is skipped without it.
 FIXTURES="$(mktemp -d)"
 trap 'rm -rf "$FIXTURES"' EXIT
 KEY="$SCRIPT_DIR/bin/tests/saml-decode-test-key.pem"
 
 python3 - "$FIXTURES" "$KEY" <<'PY'
 import base64, os, sys, zlib, urllib.parse
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import rsa, padding as asym_padding
-from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+try:
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import padding as asym_padding
+    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+except ImportError:
+    serialization = None
 
 d = sys.argv[1]
 
@@ -55,24 +59,30 @@ inner = ('<saml2p:Response xmlns:saml2p="urn:oasis:names:tc:SAML:2.0:protocol" '
          '<saml2:Issuer>urn:inner-assertion</saml2:Issuer>'
          '</saml2p:Response>')
 
-with open(sys.argv[2], 'rb') as key_file:
-    priv = serialization.load_pem_private_key(key_file.read(), password=None)
+if serialization is None:
+    # Placeholder bytes: enough for the no-key test, which never decrypts.
+    mod = exp = 65537
+    ciphertext = wrapped = os.urandom(32)
+else:
+    with open(sys.argv[2], 'rb') as key_file:
+        priv = serialization.load_pem_private_key(key_file.read(), password=None)
 
-mod = priv.public_key().public_numbers().n
-exp = priv.public_key().public_numbers().e
+    mod = priv.public_key().public_numbers().n
+    exp = priv.public_key().public_numbers().e
 
-aes_key = os.urandom(32)  # AES-256
-iv = os.urandom(16)
-cipher = Cipher(algorithms.AES(aes_key), modes.CBC(iv))
-enc = cipher.encryptor()
-pad_len = 16 - (len(inner.encode()) % 16)
-ct = enc.update(inner.encode() + bytes([pad_len]) * pad_len) + enc.finalize()
-ciphertext = iv + ct  # prepend IV
+    aes_key = os.urandom(32)  # AES-256
+    iv = os.urandom(16)
+    cipher = Cipher(algorithms.AES(aes_key), modes.CBC(iv))
+    enc = cipher.encryptor()
+    pad_len = 16 - (len(inner.encode()) % 16)
+    ct = enc.update(inner.encode() + bytes([pad_len]) * pad_len) + enc.finalize()
+    ciphertext = iv + ct  # prepend IV
 
-# wrap AES key with the SP public cert (IdP -> SP)
-wrapped = priv.public_key().encrypt(aes_key,
-    asym_padding.OAEP(mgf=asym_padding.MGF1(algorithm=hashes.SHA1()),
-                      algorithm=hashes.SHA1(), label=None))
+    # wrap AES key with the SP public cert (IdP -> SP)
+    wrapped = priv.public_key().encrypt(aes_key,
+        asym_padding.OAEP(mgf=asym_padding.MGF1(algorithm=hashes.SHA1()),
+                          algorithm=hashes.SHA1(), label=None))
+    open(os.path.join(d, 'can_decrypt'), 'w').close()
 
 enc_data = ('<saml2:EncryptedData><saml2:CipherData><saml2:CipherValue>'
             + base64.b64encode(ciphertext).decode() + '</saml2:CipherValue></saml2:CipherData></saml2:EncryptedData>')
@@ -270,6 +280,10 @@ test_encrypted_no_key() {
 }
 
 test_encrypted_with_key() {
+  if [[ ! -e "$FIXTURES/can_decrypt" ]]; then
+    printf '[SKIP] decrypt with key: python3 has no cryptography package\n'
+    return 0
+  fi
   capture_command out status "$BIN" --key "$KEY" "$ENC_URL"
   assert_status 0 "$status" "encrypted (with key) exits 0"
   assert_contains "$out" "Decoded SAMLResponse (decrypted)" "encrypted marks decrypted"
