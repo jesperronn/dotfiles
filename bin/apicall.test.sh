@@ -57,7 +57,6 @@ for(const [bad,pattern] of [
  [valid.replace('env = "DEMO_{ENV}_USER"','env = "A"\nenv = "B"'),/duplicate/i]
 ]) { writeFileSync(config,bad); r=run('validate'); assert.equal(r.status,1,bad); assert.match(r.stderr,pattern); }
 writeFileSync(config,valid);
-console.log('configuration contract passed');
 JS
   test_pass "setup, TOML parsing, discovery and validation contract"
 }
@@ -136,7 +135,6 @@ r=run(['call','demo','prod','jobs']); assert.equal(r.status,1); assert.doesNotMa
 writeFileSync(config,fixture());
 r=run(['call','demo','prod','jobs'],{DEMO_PROD_PASS:'bad\nvalue'}); assert.equal(r.status,1); assert.doesNotMatch(r.stderr,/bad/);
 
-console.log('request and credential contract passed (mock curl/op only)');
 JS
   test_pass "request construction, passthrough, redaction and credential policies"
 }
@@ -186,7 +184,6 @@ try {
  assert.equal(r.status,0,r.err); assert.equal(requests[1].method,'POST'); assert.equal(requests[1].body,'{"a":1}'); assert.equal(requests[1].header,'hello world');
  r=await run(['call','demo','dev','failure']); assert.equal(r.status,22); assert.equal(r.out,'denied');
  writeFileSync(config,fixture('bearer')); r=await run(['call','demo','dev','jobs']); assert.equal(r.status,0,r.err); assert.equal(requests[3].auth,'Bearer local-token');
- console.log('real curl/local HTTP contract passed with environment credentials');
 } finally { server.closeAllConnections(); await new Promise(resolve=>server.close(resolve)); }
 JS
   test_pass "real curl with local HTTP, env credentials, bodies and HTTP errors"
@@ -219,7 +216,6 @@ try {
  while(!existsSync(ready)) { if(Date.now()>deadline) throw Error('curl mock did not start'); await new Promise(resolve=>setTimeout(resolve,10)); }
  const auth=readFileSync(ready,'utf8'); assert.equal(existsSync(auth),true);
  child.kill('SIGTERM'); assert.equal(await completion,143); assert.equal(existsSync(auth),false);
- console.log('private authentication config removed on termination');
 } finally { child.kill('SIGTERM'); }
 JS
   test_pass "catchable termination removes private authentication config"

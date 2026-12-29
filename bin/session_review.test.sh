@@ -75,7 +75,7 @@ test_detail_page_has_key_numbers_marks_and_timings() {
 
 test_standalone_show_has_numbers_but_no_marks() {
   make_copilot
-  "$SCRIPT_UNDER_TEST" show aaaa1111 --harness copilot --root "$COPILOT" --out "$TEST_TMP/s.html" >/dev/null
+  "$SCRIPT_UNDER_TEST" show aaaa1111 --harness copilot --root "$COPILOT" --out "$TEST_TMP/s.html" >/dev/null 2>&1
   assert_contains "$(cat "$TEST_TMP/s.html")" '<span class="k">tokens</span>' "key numbers shown"
   assert_not_contains "$(cat "$TEST_TMP/s.html")" 'id="fav"' "no favourite controls outside an investigation"
 }

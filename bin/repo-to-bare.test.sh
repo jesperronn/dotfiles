@@ -24,7 +24,7 @@ test_bare_conversion() {
   touch repo/test.txt
   echo "test" > repo/test.txt
 
-  "$REPO_TO_BARE"
+  "$REPO_TO_BARE" >/dev/null 2>&1
   [[ ! -d repo/.git ]] || exit 1
   [[ -d repo.git ]] || exit 1
 }
@@ -98,5 +98,3 @@ test_bare_conversion
 test_multiple_repos_normal_paths
 test_no_repos_is_noop
 test_path_with_spaces
-
-echo "All tests passed"

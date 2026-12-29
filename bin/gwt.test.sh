@@ -88,13 +88,13 @@ gwt_test_parse_opts() {
   # Test: --help prints usage and returns 1
   gwt_reset_state
   local help_status=0
-  gwt_parse_opts --help 2>/dev/null || help_status=$?
+  gwt_parse_opts --help >/dev/null 2>&1 || help_status=$?
   assert_status "1" "$help_status" "parse_opts --help returns 1"
 
   # Test: -h returns 1
   gwt_reset_state
   local h_status=0
-  gwt_parse_opts -h 2>/dev/null || h_status=$?
+  gwt_parse_opts -h >/dev/null 2>&1 || h_status=$?
   assert_status "1" "$h_status" "parse_opts -h returns 1"
 
 }
@@ -175,7 +175,7 @@ gwt_test_add_flow() {
   gwt_parse_prereqs
   gwt_test_add_called=0
 
-  gwt_run_main 2>/dev/null || true
+  gwt_run_main >/dev/null 2>&1 || true
 
   assert_eq "1" "$gwt_test_add_called" "apply_add was called"
 
@@ -192,7 +192,7 @@ gwt_test_delete_flow() {
   gwt_parse_prereqs
   gwt_test_delete_called=0
 
-  gwt_run_main 2>/dev/null || true
+  gwt_run_main >/dev/null 2>&1 || true
 
   assert_eq "1" "$gwt_test_delete_called" "apply_delete was called"
   assert_eq "${TEST_TMP_DIR}/wt1" "$gwt_test_delete_path" "delete path parsed correctly"
@@ -212,7 +212,7 @@ gwt_test_delete_flow_multi() {
   gwt_parse_prereqs
   gwt_test_delete_called=0
 
-  gwt_run_main 2>/dev/null || true
+  gwt_run_main >/dev/null 2>&1 || true
 
   assert_eq "1" "$gwt_test_delete_called" "apply_delete was called with multi-select"
   local expected_paths

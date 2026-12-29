@@ -186,7 +186,7 @@ test_rehome_revert_file() {
   mkdir -p "$(dirname "$source_file")"
   make_repo_root "$repo_root"
   printf '{"mode":"revert"}\n' >"$source_file"
-  run_rehome "$home_dir" "$repo_root" "$source_file"
+  run_rehome "$home_dir" "$repo_root" "$source_file" >/dev/null
 
   capture_command output status run_rehome "$home_dir" "$repo_root" --revert "$source_file"
   assert_status "0" "$status" "rehome --revert succeeds for files"

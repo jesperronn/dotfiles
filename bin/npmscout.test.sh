@@ -124,6 +124,7 @@ test_default_packages_finds_keyv_and_cachable() {
   assert_contains "$output" "2.0.0" "output contains cachable version"
   assert_contains "$output" "Project | Package | Version | Path" "output contains table header"
 
+  cd /
   rm -rf "$work_dir"
 }
 
@@ -145,6 +146,7 @@ test_custom_packages_flag() {
   assert_contains "$output" "4.17.21" "output contains lodash version"
   assert_not_contains "$output" "keyv" "output does not contain keyv when not requested"
 
+  cd /
   rm -rf "$work_dir"
 }
 
@@ -165,6 +167,7 @@ test_scoped_packages() {
   assert_contains "$output" "@types/node" "output contains scoped package name"
   assert_contains "$output" "20.1.0" "output contains scoped package version"
 
+  cd /
   rm -rf "$work_dir"
 }
 
@@ -187,6 +190,7 @@ test_multiple_packages() {
   assert_not_contains "$output" "cachable" "output does not contain cachable when not requested"
   assert_not_contains "$output" "@types/node" "output does not contain @types/node when not requested"
 
+  cd /
   rm -rf "$work_dir"
 }
 
@@ -206,6 +210,7 @@ test_no_matching_packages() {
   assert_status "0" "$status" "npmscout exits cleanly when no matches found"
   assert_contains "$output" "No matching packages found" "output contains no matches message"
 
+  cd /
   rm -rf "$work_dir"
 }
 
@@ -227,6 +232,7 @@ test_multiple_project_folders() {
   assert_contains "$output" "keyv" "output contains keyv"
   assert_contains "$output" "cachable" "output contains cachable"
 
+  cd /
   rm -rf "$work_dir"
 }
 
@@ -247,6 +253,7 @@ test_help_flag() {
   assert_contains "$output" "--packages" "output contains --packages option"
   assert_contains "$output" "--help" "output contains --help option"
 
+  cd /
   rm -rf "$work_dir"
 }
 
@@ -265,6 +272,7 @@ test_specified_folder() {
   assert_status "0" "$status" "npmscout handles specified folder"
   assert_contains "$output" "keyv" "output contains keyv"
 
+  cd /
   rm -rf "$work_dir"
 }
 
@@ -283,6 +291,7 @@ test_project_prefix_stripped() {
   output=$(NO_COLOR=1 PATH="$_SHARED_STUB_DIR:$PATH" /Users/jesper/src/dotfiles/bin/npmscout --packages keyv "$work_dir" 2>/dev/null)
   assert_contains "$output" "test-project  |  keyv  |  4.5.0  |  $work_dir/test-project/package-lock.json" "explicit folder: folder prefix stripped from project"
 
+  cd /
   rm -rf "$work_dir"
 }
 

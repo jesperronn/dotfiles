@@ -33,7 +33,7 @@ make_fixture() {
 
 render() {
   make_fixture
-  NO_COLOR=1 "$SCRIPT_UNDER_TEST" --root "$ROOT" "$@" --out "$OUT" >/dev/null
+  NO_COLOR=1 "$SCRIPT_UNDER_TEST" --root "$ROOT" "$@" --out "$OUT" >/dev/null 2>&1
   cat "$OUT"
 }
 

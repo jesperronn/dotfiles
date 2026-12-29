@@ -54,7 +54,7 @@ squash_merged() {
     commit_file "$REPO" "$name-2"
     g checkout -q main
   fi
-  g merge -q --squash "$name"
+  g merge -q --squash "$name" >/dev/null
   g commit -q -m "squash $name"
 }
 
