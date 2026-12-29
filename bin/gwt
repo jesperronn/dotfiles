@@ -368,12 +368,12 @@ gwt_generate_worktree_name() {
   local full_path="${GWT_REPOSITORY_ROOT%/..*}/../${candidate}"
 
   # Check if the path already exists as a worktree
-  if git -C "$GWT_REPOSITORY_ROOT" worktree list 2>/dev/null | grep -q "${full_path}	"; then
+  if grep -q "${full_path}	" < <(git -C "$GWT_REPOSITORY_ROOT" worktree list 2>/dev/null); then
     local i=1
     while true; do
       candidate="${repo_name}-wt${i}"
       full_path="${GWT_REPOSITORY_ROOT%/..*}/../${candidate}"
-      if ! git -C "$GWT_REPOSITORY_ROOT" worktree list 2>/dev/null | grep -q "${full_path}	"; then
+      if ! grep -q "${full_path}	" < <(git -C "$GWT_REPOSITORY_ROOT" worktree list 2>/dev/null); then
         break
       fi
       (( i++ ))

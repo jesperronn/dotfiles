@@ -91,17 +91,17 @@ test_help_exits_zero() {
   assert_contains "$output" "--debug" "--help mentions --debug"
   assert_contains "$output" "--verbose" "--help mentions --verbose"
   assert_contains "$output" "--full" "--help mentions --full"
-  if echo "$output" | grep -q -- "copilot-leaderboard --only nine --update"; then
+  if grep -q -- "copilot-leaderboard --only nine --update" < <(echo "$output"); then
     test_fail "--help should not include redundant single-account update example" "$output"
   else
     test_pass "--help omits redundant single-account update example"
   fi
-  if echo "$output" | grep -q -- "copilot-leaderboard --all --report-only"; then
+  if grep -q -- "copilot-leaderboard --all --report-only" < <(echo "$output"); then
     test_fail "--help should not include redundant all report-only example" "$output"
   else
     test_pass "--help omits redundant all report-only example"
   fi
-  if echo "$output" | grep -q -- "--stil\\|--nine"; then
+  if grep -q -- "--stil\\|--nine" < <(echo "$output"); then
     test_fail "--help should not advertise legacy aliases" "$output"
   else
     test_pass "--help hides legacy aliases"
@@ -139,7 +139,7 @@ test_debug_reports_diagnostics_without_credentials() {
   assert_contains "$output" "[debug] Loading 1 archive file(s)" "--debug reports archive discovery"
   assert_contains "$output" "[debug] Loaded 8 unique user/day record(s)" "--debug reports record count"
   assert_contains "$output" "[debug] Built leaderboard for 2026-06" "--debug reports leaderboard summary"
-  if echo "$output" | grep -q "GITHUB_COPILOT"; then
+  if grep -q "GITHUB_COPILOT" < <(echo "$output"); then
     test_fail "--debug should not expose token source details in report-only mode"
   else
     test_pass "--debug does not expose credentials in report-only mode"
@@ -243,7 +243,7 @@ TOML
   assert_status "1" "$status" "401 metrics response exits 1"
   assert_contains "$output" "GitHub returned 401" "401 error is identified"
   assert_contains "$output" "GitHub authentication preflight: https://api.github.com/user returned login=debug-user" "preflight reports authenticated user"
-  if echo "$output" | grep -q "fake-token"; then
+  if grep -q "fake-token" < <(echo "$output"); then
     test_fail "401 diagnostics should not expose the token"
   else
     test_pass "401 diagnostics do not expose the token"
@@ -479,7 +479,7 @@ test_missing_day_shows_empty() {
   assert_status "0" "$status" "exits 0"
   local charlie_line
   charlie_line=$(echo "$output" | grep "charlie" | head -1 | strip_ansi)
-  if echo "$charlie_line" | grep -qE '\|[[:space:]]+\|[[:space:]]+charlie[[:space:]]*\|[[:space:]]*$'; then
+  if grep -qE '\|[[:space:]]+\|[[:space:]]+charlie[[:space:]]*\|[[:space:]]*$' < <(echo "$charlie_line"); then
     test_pass "charlie row keeps an empty cell before the final user column"
   else
     test_fail "charlie row should keep an empty cell before the final user column" "$charlie_line"
@@ -591,7 +591,7 @@ test_help_uses_live_toml_accounts_only() {
   assert_status "0" "$status" "nine-only help exits 0"
   assert_contains "$output" "Available accounts:" "nine-only help shows accounts"
   assert_contains "$output" "nine" "nine-only help includes nine"
-  if echo "$output" | grep -q "Available accounts:" && echo "$output" | grep -A1 "Available accounts:" | grep -q "stil"; then
+  if grep -q "Available accounts:" <<<"$output" && grep -q "stil" <<<"$(grep -A1 "Available accounts:" <<<"$output")"; then
     test_fail "nine-only help should not list removed stil account"
   else
     test_pass "nine-only help does not list removed stil account"

@@ -277,7 +277,7 @@ wait_for_http() {
 
   while [[ $attempt -le 30 ]]; do
     response="$(curl -fsS -H "Host: ${host_header}" "$url" 2>/dev/null || true)"
-    if printf '%s\n' "$response" | grep -q "$expected"; then
+    if grep -q "$expected" < <(printf '%s\n' "$response"); then
       printf '%s\n' "$response"
       return 0
     fi
@@ -297,7 +297,7 @@ wait_for_dashboard() {
 
   while [[ $attempt -le 30 ]]; do
     response="$(curl -fsS -H "Host: ${host_header}" "$url" 2>/dev/null || true)"
-    if printf '%s\n' "$response" | grep -q 'whoami@docker'; then
+    if grep -q 'whoami@docker' < <(printf '%s\n' "$response"); then
       printf '%s\n' "$response"
       return 0
     fi

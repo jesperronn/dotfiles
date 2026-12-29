@@ -213,9 +213,9 @@ test_skills_list_ids_finds_complete_skills() {
   if !   [[ ${#ids[@]} -ge 3 ]]; then
     test_fail "lists alpha, multiline, malformed (at least 3)"
   fi
-  if ! printf '%s\n' "${ids[@]}" | grep -q "^alpha$"; then test_fail "contains alpha"; fi
-  if ! printf '%s\n' "${ids[@]}" | grep -q "^multiline$"; then test_fail "contains multiline"; fi
-  if ! printf '%s\n' "${ids[@]}" | grep -q "^malformed$"; then test_fail "contains malformed"; fi
+  if ! grep -q "^alpha$" < <(printf '%s\n' "${ids[@]}"); then test_fail "contains alpha"; fi
+  if ! grep -q "^multiline$" < <(printf '%s\n' "${ids[@]}"); then test_fail "contains multiline"; fi
+  if ! grep -q "^malformed$" < <(printf '%s\n' "${ids[@]}"); then test_fail "contains malformed"; fi
 }
 
 test_skills_list_ids_ignores_incomplete_dirs() {
@@ -228,7 +228,7 @@ test_skills_list_ids_ignores_incomplete_dirs() {
   if !   [[ ${#ids[@]} -ge 3 ]]; then
     test_fail "lists 3 complete skills, not incomplete"
   fi
-  printf '%s\n' "${ids[@]}" | grep -q "^incomplete$" || true
+  grep -q "^incomplete$" < <(printf '%s\n' "${ids[@]}") || true
 }
 
 test_skills_list_ids_sorted() {

@@ -83,8 +83,8 @@ _need_docker() {
   }
 }
 
-_running() { docker ps --filter "name=^${1}\$" --filter "status=running" --format '{{.Names}}' | grep -qx "$1"; }
-_exists()  { docker ps -a --filter "name=^${1}\$" --format '{{.Names}}' | grep -qx "$1"; }
+_running() { grep -qx "$1" < <(docker ps --filter "name=^${1}\$" --filter "status=running" --format '{{.Names}}'); }
+_exists()  { grep -qx "$1" < <(docker ps -a --filter "name=^${1}\$" --format '{{.Names}}'); }
 
 # Regenerated on every start so edits to the defaults above take effect
 # without hand-editing a stale cached file.

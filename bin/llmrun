@@ -919,7 +919,7 @@ esac
 # verify the proxy itself, then that it actually lists this runtime/model.
 if [ "$TOOL" = omp ]; then
   litellm_up || die "LiteLLM proxy not reachable at $_LITELLM_URL — start with: bin/litellm-proxy start"
-  if ! _rt_litellm_models | grep -qx "${RUNTIME}/${MODEL_ID}"; then
+  if ! grep -qx "${RUNTIME}/${MODEL_ID}" < <(_rt_litellm_models); then
     die "LiteLLM is up but does not list ${RUNTIME}/${MODEL_ID} — check its config for a ${RUNTIME} provider entry, or run: bin/litellm-proxy restart"
   fi
   # omp keeps its own model catalog (~/.omp/models.db) and doesn't notice

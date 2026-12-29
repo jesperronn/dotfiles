@@ -30,7 +30,7 @@ while IFS= read -r -d '' dirname; do
   
   newname=$(dirname "$dirname").git
   
-  cp -r "$dirname" "$newname"
+  cp -R "$dirname" "$newname"
   git -C "$newname" config core.bare true
 done < <(find . -depth 2 -type d -name .git -print0)
 
