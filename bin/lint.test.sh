@@ -351,7 +351,9 @@ test_autocorrect_requires_shellcheck() {
   mkdir -p "$work_dir"
   make_shell_file "$script_file" 'printf "ok\n"'
 
-  capture_command output status env PATH="/usr/bin:/bin" "$BASH_BIN" "$LINT_BIN" --autocorrect "$script_file"
+  ln -s "$(command -v dirname)" "$work_dir/dirname"
+  ln -s "$BASH_BIN" "$work_dir/bash"
+  capture_command output status env PATH="$work_dir" "$BASH_BIN" "$LINT_BIN" --autocorrect "$script_file"
   assert_status "1" "$status" "autocorrect fails when shellcheck is unavailable"
   assert_contains "$output" "shellcheck not installed; skipping." "autocorrect explains the missing shellcheck dependency"
 }

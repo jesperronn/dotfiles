@@ -266,7 +266,13 @@ test_discovery_and_heuristics() {
   superclean_reset_state
   tmp_root="$(mktemp -d)"
   mkdir -p "$tmp_root/owned"
-  if superclean_path_needs_sudo "/"; then protected_path_status=0; fi
+  local protected_path=/
+  if (( EUID == 0 )); then
+    protected_path="$tmp_root/non-owned"
+    mkdir "$protected_path"
+    chown 1 "$protected_path"
+  fi
+  if superclean_path_needs_sudo "$protected_path"; then protected_path_status=0; fi
   if superclean_path_needs_sudo "$tmp_root/owned"; then writable_path_status=0; fi
   assert_status "0" "$protected_path_status" "non-owned path flagged for sudo"
   assert_status "1" "$writable_path_status" "owned path does not need sudo"
@@ -277,7 +283,13 @@ test_discovery_and_heuristics() {
   mkdir -p "$tmp_root/src/app/bin" "$tmp_root/projects"
   printf '#!/usr/bin/env bash\n' >"$tmp_root/src/app/bin/cleanup"
   chmod +x "$tmp_root/src/app/bin/cleanup"
-  if superclean_hook_needs_sudo "/usr/bin/cleanup"; then protected_hook_status=0; fi
+  local protected_hook=/usr/bin/cleanup
+  if (( EUID == 0 )); then
+    mkdir -p "$tmp_root/non-owned/bin"
+    chown 1 "$tmp_root/non-owned"
+    protected_hook="$tmp_root/non-owned/bin/cleanup"
+  fi
+  if superclean_hook_needs_sudo "$protected_hook"; then protected_hook_status=0; fi
   if superclean_hook_needs_sudo "$tmp_root/src/app/bin/cleanup"; then writable_hook_status=0; fi
   assert_status "0" "$protected_hook_status" "non-owned hook root flagged for sudo"
   assert_status "1" "$writable_hook_status" "owned hook root does not need sudo"
@@ -446,7 +458,7 @@ test_library_inventory_dry_run_apps() {
         printf '000000000400\t%s\n' "$HOME/Library/Caches"
         printf '000000000120\t%s\n' "$HOME/Library/Logs"
         ;;
-      "/Library")
+      "$tmp_root/system/Library")
         printf '000000000800\t%s\n' '/Library/Caches'
         ;;
       "$HOME/Library/Application Support")
@@ -495,7 +507,8 @@ test_library_inventory_dry_run_apps() {
   }
   xcrun() { :; }
 
-  inventory_output="$(superclean_plan_library_inventory)"
+  mkdir -p "$tmp_root/system/Library"
+  inventory_output="$(superclean_plan_library_inventory "$tmp_root/system/Library")"
   assert_contains "$inventory_output" "Inventory: largest ~/Library directories (dry-run)" "library inventory prints top-level summary"
   assert_contains "$inventory_output" "Breakdown: Warp (installed, 000000000500 KB)" "library inventory prints app support breakdown"
   assert_contains "$inventory_output" "Review: likely orphaned Application Support entries under ~/Library and /Library (dry-run)" "library inventory prints orphan review"

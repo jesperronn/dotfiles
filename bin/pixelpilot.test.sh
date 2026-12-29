@@ -37,13 +37,14 @@ test_wrapper_reviews_git_baseline() {
 
   rm -rf "$repo"
   mkdir -p "$repo/doc/screenshots" "$repo/cur"
-  # 1x1 PNG
-  printf 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==' | base64 -d >"$repo/doc/screenshots/a.png"
+  make_png "$repo/doc/screenshots/a.png" 1 1 ffffff
   cp "$repo/doc/screenshots/a.png" "$repo/cur/a.png"
   git -C "$repo" init -q
   git -C "$repo" add .
   git -C "$repo" -c user.email=t@example.com -c user.name=t commit -qm init
-  git -C "$repo" tag -a v0 -m v0
+  git -C "$repo" -c user.email=t@example.com -c user.name=t tag -a v0 -m v0
+  assert_eq "t <t@example.com>" "$(git -C "$repo" log -1 --format='%an <%ae>')" "fixture commit uses the test identity"
+  assert_eq "t <t@example.com>" "$(git -C "$repo" for-each-ref --format='%(taggername) %(taggeremail)' refs/tags/v0)" "fixture tag uses the test identity"
 
   output="$(cd "$repo" && "$PIXELPILOT_BIN" --baseline HEAD --current-dir cur </dev/null 2>&1)" || status=$?
   assert_status "0" "$status" "pixelpilot reviews a git baseline and exits zero"
@@ -155,7 +156,7 @@ setup_git_screenshots() {
   git -C "$repo" init -q
   git -C "$repo" add .
   git -C "$repo" -c user.email=t@example.com -c user.name=t commit -qm init
-  git -C "$repo" tag -a v1 -m v1
+  git -C "$repo" -c user.email=t@example.com -c user.name=t tag -a v1 -m v1
   make_png "$repo/$dir/01-home.png" 20 60 000000
 }
 

@@ -163,7 +163,7 @@ scenario_key() { printf '%s:%s' "$1" "${2:-}"; }
 # scenario_vars <fn> -> variables the scenario function sets
 scenario_vars() {
   case "$1" in
-    run_fixture7_fix_force) echo "FIXTURE7_OUTPUT FIXTURE7_STATUS FIXTURE7_START_TMPDIR" ;;
+    run_fixture7_fix_force) echo "FIXTURE7_OUTPUT FIXTURE7_STATUS FIXTURE7_START_TMPDIR FIXTURE7_SHORT_TMPDIR" ;;
     run_fixture8_fix_force_lowmem) echo "FIXTURE8_OUTPUT FIXTURE8_STATUS FIXTURE8_CALLS" ;;
     run_fixture_vm_aaaa) echo "VMAAAA_OUTPUT VMAAAA_STATUS" ;;
     run_fixture[0-9]*) local n="${1#run_fixture}"; n="${n%%_*}"; echo "FIXTURE${n}_OUTPUT FIXTURE${n}_STATUS" ;;
@@ -519,7 +519,7 @@ run_fixture7_fix_force_uncached() {
   local stub_dir=""
   local long_tmp=""
 
-  work_dir="$(mktemp -d)"
+  work_dir="$(mktemp -d /tmp/dotfiles-podman.XXXXXX)"
   stub_dir="$work_dir/stub-bin"
   make_stub_dir "$stub_dir"
   mkdir -p "$work_dir/home/.local/share/containers/podman/machine" "$work_dir/state"
@@ -527,6 +527,7 @@ run_fixture7_fix_force_uncached() {
     # healthy running machine, but the caller TMPDIR makes the socket path too long
     : >"$work_dir/state/running"
     long_tmp="$work_dir/$(printf 'x%.0s' {1..90})"
+    mkdir -p "$long_tmp"
   fi
   if [[ "$mode" == "hung" ]]; then
     # machine reports running, but the API is dead until it is restarted
@@ -640,6 +641,7 @@ esac
     NO_COLOR=1 \
     HOME="$work_dir/home" \
     TMPDIR="${long_tmp:-$work_dir}" \
+    PODMAN_TROUBLESHOOT_SHORT_TMPDIR="$work_dir" \
     PODMAN_TEST_STATE_DIR="$work_dir/state" \
     PATH="$stub_dir:$PATH" \
     PODMAN_TROUBLESHOOT_STABILITY_SLEEP_SECONDS=0 \
@@ -647,6 +649,7 @@ esac
     PODMAN_TROUBLESHOOT_DOCKER_SOCKET_TEST_BIN="$stub_dir/docker_socket_rootless_test" \
     bash --noprofile --norc -c "cd '$work_dir' && '$SCRIPT_UNDER_TEST' --fix --force"
 
+  FIXTURE7_SHORT_TMPDIR="$work_dir"
   FIXTURE7_START_TMPDIR="$(cat "$work_dir/state/start_tmpdir" 2>/dev/null || true)"
   rm -rf "$work_dir"
 }
@@ -854,10 +857,13 @@ test_fix_force_restarts_machine_with_hung_api() {
 
 test_fix_force_restarts_machine_with_short_tmpdir_when_socket_path_too_long() {
   run_fixture7_fix_force longtmp
-  assert_status "0" "$FIXTURE7_STATUS" "fix completes when the socket path is too long"
+  if [[ "$FIXTURE7_STATUS" != 0 ]]; then
+    test_fail "fix completes when the socket path is too long" "$FIXTURE7_OUTPUT"
+  fi
+  test_pass "fix completes when the socket path is too long"
   assert_contains "$FIXTURE7_OUTPUT" "Podman socket path exceeds" "fix detects the too-long socket path"
-  assert_contains "$FIXTURE7_OUTPUT" "[OK] Podman machine restarted with short TMPDIR (/tmp)" "fix restarts the machine under a short TMPDIR"
-  assert_eq "/tmp" "$FIXTURE7_START_TMPDIR" "machine start receives TMPDIR=/tmp"
+  assert_contains "$FIXTURE7_OUTPUT" "[OK] Podman machine restarted with short TMPDIR ($FIXTURE7_SHORT_TMPDIR)" "fix restarts the machine under a short TMPDIR"
+  assert_eq "$FIXTURE7_SHORT_TMPDIR" "$FIXTURE7_START_TMPDIR" "machine start receives the isolated short TMPDIR"
 }
 
 test_fix_force_skips_restart_when_socket_path_is_short() {

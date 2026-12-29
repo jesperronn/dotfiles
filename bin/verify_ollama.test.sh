@@ -17,6 +17,44 @@ cleanup_test_temps() {
 }
 trap cleanup_test_temps EXIT
 
+# Run the in-place edit against a fixture once, then reuse the working command
+# in every PlistBuddy stub. Prefer Homebrew GNU sed if present.
+select_sed_cmd() {
+  local probe editor
+  probe="$(mktemp)"
+  editor="$(command -v gsed || command -v sed)"
+  printf 'before\n' >"$probe"
+  if "$editor" -i 's/before/after/' "$probe" 2>/dev/null && [[ "$(<"$probe")" == after ]]; then
+    SED_CMD=("$editor" -i)
+  elif "$editor" -i '' 's/before/after/' "$probe" 2>/dev/null && [[ "$(<"$probe")" == after ]]; then
+    SED_CMD=("$editor" -i '')
+  else
+    rm -f "$probe"
+    printf 'Could not edit a fixture in place with %s\n' "$editor" >&2
+    return 1
+  fi
+  rm -f "$probe"
+}
+
+write_editing_plist_stub() {
+  local stub="$1"
+  {
+    printf '#!/usr/bin/env bash\nset -euo pipefail\nSED_CMD=('
+    printf '%q ' "${SED_CMD[@]}"
+    printf ')\n'
+    printf 'p="${@: -1}"\ncase "$2" in\n'
+    printf '  *"Print"*"KEEP_ALIVE"*) grep -q "30m" "$p" && printf "30m\n" || printf "5m\n" ;;\n'
+    printf '  *"Print"*"CONTEXT_LENGTH"*) grep -q "524288" "$p" && printf "524288\n" || printf "131072\n" ;;\n'
+    printf '  *"Set"*"KEEP_ALIVE"*) "${SED_CMD[@]}" "s/5m/30m/g" "$p" ;;\n'
+    printf '  *"Set"*"CONTEXT_LENGTH"*) "${SED_CMD[@]}" "s/131072/524288/g" "$p" ;;\n'
+    printf '  *"Add"*) true ;;\n'
+    printf 'esac\n'
+  } >"$stub"
+  chmod +x "$stub"
+}
+
+select_sed_cmd
+
 # Fast temp dir creation without mktemp overhead
 _make_test_tmpdir() {
   local name="$1"
@@ -122,6 +160,7 @@ test_run_main_fails_when_homebrew_plist_is_wrong() {
 
   mkdir -p "$tmp_dir/bin"
   simple_stub "$tmp_dir/bin/uname" "printf 'Darwin\n'"
+  simple_stub "$tmp_dir/bin/launchctl" "exit 0"
   printf '#!/usr/bin/env bash\nset -euo pipefail\n[[ "$2" == *"OLLAMA_KEEP_ALIVE"* ]] && printf "5m\n" && exit 0\nexit 1\n' >"$tmp_dir/bin/PlistBuddy"
   chmod +x "$tmp_dir/bin/PlistBuddy"
 
@@ -150,6 +189,7 @@ test_run_main_fails_when_ollama_is_not_running() {
 
   mkdir -p "$tmp_dir/bin"
   simple_stub "$tmp_dir/bin/uname" "printf 'Darwin\n'"
+  simple_stub "$tmp_dir/bin/launchctl" "exit 0"
   printf '#!/usr/bin/env bash\nset -euo pipefail\n[[ "$2" == *"OLLAMA_KEEP_ALIVE"* ]] && printf "30m\n" && exit 0\n[[ "$2" == *"OLLAMA_CONTEXT_LENGTH"* ]] && printf "524288\n" && exit 0\nexit 1\n' >"$tmp_dir/bin/PlistBuddy"
   simple_stub "$tmp_dir/bin/pgrep" "exit 1"
   chmod +x "$tmp_dir/bin/PlistBuddy"
@@ -183,16 +223,7 @@ test_run_main_fix_repairs_homebrew_plist_and_restarts() {
   simple_stub "$tmp_dir/bin/ps" "printf '/opt/homebrew/opt/ollama/bin/ollama serve\n'"
   printf '#!/usr/bin/env bash\nset -euo pipefail\n[[ "$1" == "setenv" ]] && { printf "%%s %%s %%s\n" "$1" "$2" "$3" >>"${TEST_LAUNCHCTL_LOG:?}"; exit 0; }\n[[ "$1" == "getenv" ]] && exit 0\n' >"$tmp_dir/bin/launchctl"
   chmod +x "$tmp_dir/bin/launchctl"
-  {
-    printf '#!/usr/bin/env bash\nset -euo pipefail\np="${@: -1}"\ncase "$2" in\n'
-    printf '  *"Print"*"KEEP_ALIVE"*) grep -q "30m" "$p" && printf "30m\n" || printf "5m\n" ;;\n'
-    printf '  *"Print"*"CONTEXT_LENGTH"*) grep -q "524288" "$p" && printf "524288\n" || printf "131072\n" ;;\n'
-    printf '  *"Set"*"KEEP_ALIVE"*) sed -i "" "s/5m/30m/g" "$p" ;;\n'
-    printf '  *"Set"*"CONTEXT_LENGTH"*) sed -i "" "s/131072/524288/g" "$p" ;;\n'
-    printf '  *"Add"*) true ;;\n'
-    printf 'esac\n'
-  } >"$tmp_dir/bin/PlistBuddy"
-  chmod +x "$tmp_dir/bin/PlistBuddy"
+  write_editing_plist_stub "$tmp_dir/bin/PlistBuddy"
 
   TEST_LAUNCHCTL_LOG="$tmp_dir/launchctl.log" \
     OLLAMA_HOMEBREW_PLIST="$plist_path" \
@@ -231,16 +262,7 @@ test_run_main_fix_survives_launchctl_setenv_failure() {
   simple_stub "$tmp_dir/bin/ps" "printf '/opt/homebrew/opt/ollama/bin/ollama serve\n'"
   printf '#!/usr/bin/env bash\nset -euo pipefail\n[[ "$1" == "getenv" ]] && exit 0\n[[ "$1" == "setenv" ]] && { printf "Could not set environment: 150: Operation not permitted while System Integrity Protection is engaged\n" >&2; exit 1; }\nexit 1\n' >"$tmp_dir/bin/launchctl"
   chmod +x "$tmp_dir/bin/launchctl"
-  {
-    printf '#!/usr/bin/env bash\nset -euo pipefail\np="${@: -1}"\ncase "$2" in\n'
-    printf '  *"Print"*"KEEP_ALIVE"*) grep -q "30m" "$p" && printf "30m\n" || printf "5m\n" ;;\n'
-    printf '  *"Print"*"CONTEXT_LENGTH"*) grep -q "524288" "$p" && printf "524288\n" || printf "131072\n" ;;\n'
-    printf '  *"Set"*"KEEP_ALIVE"*) sed -i "" "s/5m/30m/g" "$p" ;;\n'
-    printf '  *"Set"*"CONTEXT_LENGTH"*) sed -i "" "s/131072/524288/g" "$p" ;;\n'
-    printf '  *"Add"*) true ;;\n'
-    printf 'esac\n'
-  } >"$tmp_dir/bin/PlistBuddy"
-  chmod +x "$tmp_dir/bin/PlistBuddy"
+  write_editing_plist_stub "$tmp_dir/bin/PlistBuddy"
 
   TEST_LAUNCHCTL_LOG="$tmp_dir/launchctl.log" \
     OLLAMA_HOMEBREW_PLIST="$plist_path" \

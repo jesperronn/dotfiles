@@ -194,9 +194,9 @@ STUBEOF
 run_tune() {
   rm -rf "$CALLS" "$MARKER" "$TEST_TMP/prompts"
   mkdir -p "$TEST_TMP/prompts"
-  PROMPT_DIR="$TEST_TMP/prompts" STUB_MODE="${STUB_MODE:-ok}" STATUS=0
-  export PROMPT_DIR STUB_MODE MARKER CALLS
-  HOME="$HOME_DIR" "$SCRIPT_UNDER_TEST" omp tune --root "$ROOT" --llm "$STUB" "$@" >"$TEST_TMP/out" 2>"$TEST_TMP/err" || STATUS=$?
+  STATUS=0
+  export MARKER CALLS
+  PROMPT_DIR="$TEST_TMP/prompts" STUB_MODE="${STUB_MODE:-ok}" HOME="$HOME_DIR" "$SCRIPT_UNDER_TEST" omp tune --root "$ROOT" --llm "$STUB" "$@" >"$TEST_TMP/out" 2>"$TEST_TMP/err" || STATUS=$?
   OUT="$(<"$TEST_TMP/out")"
   ERR="$(<"$TEST_TMP/err")"
 }

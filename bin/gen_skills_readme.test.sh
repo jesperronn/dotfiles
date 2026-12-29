@@ -28,6 +28,15 @@ write_skill() {
   printf -- '---\n%s\n---\n\nbody\n' "$(printf '%s\n' "$@")" >"$TEST_TMP_DIR/skills/$name/SKILL.md"
 }
 
+SED_CMD=(sed)
+if command -v gsed >/dev/null; then
+  SED_CMD=(gsed)
+fi
+if [[ "$(printf 'row \n' | "${SED_CMD[@]}" 's/ $//')" != row ]]; then
+  printf 'Could not trim the skills index rows with %s\n' "${SED_CMD[0]}" >&2
+  exit 1
+fi
+
 test_summary_without_group_is_accepted() {
   new_skills_dir
   write_skill alpha 'name: alpha' 'summary: "Does alpha things."' 'description: Use when alpha.'
@@ -47,7 +56,7 @@ test_group_is_ignored_and_index_is_flat_sorted() {
   assert_status 0 "$status" "mixed group/no-group exits 0"
   readme="$(cat "$TEST_TMP_DIR/skills/README.md")"
   assert_not_contains "$readme" "## " "no group headings"
-  assert_eq "alpha zeta" "$(grep -o '^| \*\*[a-z]*\*\*' <<<"$readme" | tr -d '|* ' | tr '\n' ' ' | gsed 's/ $//')" "rows sorted by name"
+  assert_eq "alpha zeta" "$(grep -o '^| \*\*[a-z]*\*\*' <<<"$readme" | tr -d '|* ' | tr '\n' ' ' | "${SED_CMD[@]}" 's/ $//')" "rows sorted by name"
 }
 
 test_missing_summary_is_reported() {

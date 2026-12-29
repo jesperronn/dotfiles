@@ -155,6 +155,7 @@ esac
 '
 
   write_common_stubs "$stub_dir"
+  write_stub "$stub_dir/id" 'printf "503\n"'
 
   capture_command output status env \
     CALL_LOG="$call_log" \

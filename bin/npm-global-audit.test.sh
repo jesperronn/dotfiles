@@ -208,6 +208,12 @@ release_package() {
 
 start_tty_run() {
   local package_barrier="$1" outdated_barrier="$2" columns="${3:-80}" rows="${4:-24}"
+  local -a tty_command=(/usr/bin/script -q /dev/null "$SCRIPT_UNDER_TEST" --jobs 3)
+  if [[ "$OSTYPE" == linux* ]]; then
+    local audit_command
+    printf -v audit_command 'exec %q --jobs 3' "$SCRIPT_UNDER_TEST"
+    tty_command=(env SHELL="$BASH" /usr/bin/script -q -e -c "$audit_command" /dev/null)
+  fi
   TTY_TRANSCRIPT="${W_DIR}/tty.transcript"
   env PATH="${W_STUB}:${PATH}" NO_COLOR=1 \
     NPM_STUB_BARRIER_DIR="$package_barrier" \
@@ -215,7 +221,7 @@ start_tty_run() {
     NPM_STUB_POLL_INTERVAL=0 NPM_GLOBAL_AUDIT_POLL_INTERVAL=0 \
     NPM_GLOBAL_AUDIT_TTY_COLUMNS="$columns" \
     NPM_GLOBAL_AUDIT_TTY_ROWS="$rows" \
-    /usr/bin/script -q /dev/null "$SCRIPT_UNDER_TEST" --jobs 3 \
+    "${tty_command[@]}" \
     >"$TTY_TRANSCRIPT" 2>&1 &
   TTY_PID=$!
   track_test_pid "$TTY_PID"

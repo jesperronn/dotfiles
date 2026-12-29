@@ -114,7 +114,7 @@ test_default_packages_finds_keyv_and_cachable() {
   make_package_lock "$work_dir/test-project/package-lock.json" ""
 
   cd "$work_dir"
-  output=$(NO_COLOR=1 PATH="$_SHARED_STUB_DIR:$PATH" /Users/jesper/src/dotfiles/bin/npmscout 2>&1)
+  output=$(NO_COLOR=1 PATH="$_SHARED_STUB_DIR:$PATH" "$SCRIPT_UNDER_TEST" 2>&1)
   status=0
 
   assert_status "0" "$status" "npmscout completes successfully"
@@ -138,7 +138,7 @@ test_custom_packages_flag() {
   make_package_lock "$work_dir/test-project/package-lock.json" ""
 
   cd "$work_dir"
-  output=$(NO_COLOR=1 PATH="$_SHARED_STUB_DIR:$PATH" /Users/jesper/src/dotfiles/bin/npmscout --packages lodash 2>&1)
+  output=$(NO_COLOR=1 PATH="$_SHARED_STUB_DIR:$PATH" "$SCRIPT_UNDER_TEST" --packages lodash 2>&1)
   status=0
 
   assert_status "0" "$status" "npmscout completes with custom packages"
@@ -160,7 +160,7 @@ test_scoped_packages() {
   make_package_lock "$work_dir/test-project/package-lock.json" ""
 
   cd "$work_dir"
-  output=$(PATH="$_SHARED_STUB_DIR:$PATH" /Users/jesper/src/dotfiles/bin/npmscout --packages '@types/node' 2>&1)
+  output=$(PATH="$_SHARED_STUB_DIR:$PATH" "$SCRIPT_UNDER_TEST" --packages '@types/node' 2>&1)
   status=0
 
   assert_status "0" "$status" "npmscout handles scoped packages"
@@ -181,7 +181,7 @@ test_multiple_packages() {
   make_package_lock "$work_dir/test-project/package-lock.json" ""
 
   cd "$work_dir"
-  output=$(PATH="$_SHARED_STUB_DIR:$PATH" /Users/jesper/src/dotfiles/bin/npmscout --packages 'keyv,lodash' 2>&1)
+  output=$(PATH="$_SHARED_STUB_DIR:$PATH" "$SCRIPT_UNDER_TEST" --packages 'keyv,lodash' 2>&1)
   status=0
 
   assert_status "0" "$status" "npmscout handles comma-separated packages"
@@ -204,7 +204,7 @@ test_no_matching_packages() {
   make_empty_package_lock "$work_dir/test-project/package-lock.json" ""
 
   cd "$work_dir"
-  output=$(PATH="$_SHARED_STUB_DIR:$PATH" /Users/jesper/src/dotfiles/bin/npmscout --packages 'nonexistent' 2>&1)
+  output=$(PATH="$_SHARED_STUB_DIR:$PATH" "$SCRIPT_UNDER_TEST" --packages 'nonexistent' 2>&1)
   status=0
 
   assert_status "0" "$status" "npmscout exits cleanly when no matches found"
@@ -225,7 +225,7 @@ test_multiple_project_folders() {
   make_package_lock "$work_dir/project-b/package-lock.json" ""
 
   cd "$work_dir"
-  output=$(PATH="$_SHARED_STUB_DIR:$PATH" /Users/jesper/src/dotfiles/bin/npmscout 2>&1)
+  output=$(PATH="$_SHARED_STUB_DIR:$PATH" "$SCRIPT_UNDER_TEST" 2>&1)
   status=0
 
   assert_status "0" "$status" "npmscout handles multiple project folders"
@@ -246,7 +246,7 @@ test_help_flag() {
   make_package_lock "$work_dir/test-project/package-lock.json" ""
 
   cd "$work_dir"
-  output=$(PATH="$_SHARED_STUB_DIR:$PATH" /Users/jesper/src/dotfiles/bin/npmscout --help 2>&1)
+  output=$(PATH="$_SHARED_STUB_DIR:$PATH" "$SCRIPT_UNDER_TEST" --help 2>&1)
   status=0
 
   assert_contains "$output" "Usage:" "output contains usage information"
@@ -266,7 +266,7 @@ test_specified_folder() {
   work_dir="$(mktemp -d)"
   make_package_lock "$work_dir/test-project/package-lock.json" ""
 
-  output=$(PATH="$_SHARED_STUB_DIR:$PATH" /Users/jesper/src/dotfiles/bin/npmscout --packages keyv "$work_dir/test-project" 2>&1)
+  output=$(PATH="$_SHARED_STUB_DIR:$PATH" "$SCRIPT_UNDER_TEST" --packages keyv "$work_dir/test-project" 2>&1)
   status=0
 
   assert_status "0" "$status" "npmscout handles specified folder"
@@ -285,10 +285,10 @@ test_project_prefix_stripped() {
   make_package_lock "$work_dir/test-project/package-lock.json" ""
 
   cd "$work_dir"
-  output=$(NO_COLOR=1 PATH="$_SHARED_STUB_DIR:$PATH" /Users/jesper/src/dotfiles/bin/npmscout --packages keyv 2>/dev/null)
+  output=$(NO_COLOR=1 PATH="$_SHARED_STUB_DIR:$PATH" "$SCRIPT_UNDER_TEST" --packages keyv 2>/dev/null)
   assert_contains "$output" "test-project  |  keyv  |  4.5.0  |  ./test-project/package-lock.json" "default folder: ./ prefix stripped from project"
 
-  output=$(NO_COLOR=1 PATH="$_SHARED_STUB_DIR:$PATH" /Users/jesper/src/dotfiles/bin/npmscout --packages keyv "$work_dir" 2>/dev/null)
+  output=$(NO_COLOR=1 PATH="$_SHARED_STUB_DIR:$PATH" "$SCRIPT_UNDER_TEST" --packages keyv "$work_dir" 2>/dev/null)
   assert_contains "$output" "test-project  |  keyv  |  4.5.0  |  $work_dir/test-project/package-lock.json" "explicit folder: folder prefix stripped from project"
 
   cd /

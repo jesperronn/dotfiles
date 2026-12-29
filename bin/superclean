@@ -1580,7 +1580,7 @@ superclean_apply_installed_app_support_cache_cleanup() {
 
 superclean_plan_library_inventory() {
   local library_root="$HOME/Library"
-  local system_library_root="/Library"
+  local system_library_root="${1:-/Library}"
   local app_support_root="$HOME/Library/Application Support"
   local containers_root="$HOME/Library/Containers"
   local core_simulator_root="$HOME/Library/Developer/CoreSimulator/Devices"
