@@ -1,0 +1,52 @@
+name: Shell checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      test_file:
+        description: Optional repository-relative shell test file
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  shell-checks:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: false
+
+      - name: Install shell tools
+        id: tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y jq ripgrep zstd
+          # Dependabot updates ShellCheck's version and artifact hashes in uv.lock.
+          # The package selects the upstream binary for the runner architecture.
+          export UV_PROJECT_ENVIRONMENT="$RUNNER_TEMP/shell-tools"
+          uv sync --locked --project .github/shell-checks
+          echo "$UV_PROJECT_ENVIRONMENT/bin" >> "$GITHUB_PATH"
+
+      - name: Lint shell scripts
+        run: bin/lint --no-color
+
+      - name: Run shell tests
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        env:
+          SHELL_TEST_FILE: ${{ inputs.test_file }}
+        run: |
+          test_files=()
+          if [[ -n "$SHELL_TEST_FILE" ]]; then
+            test_files+=("./$SHELL_TEST_FILE")
+          fi
+          bin/runtests --no-color "${test_files[@]}"
