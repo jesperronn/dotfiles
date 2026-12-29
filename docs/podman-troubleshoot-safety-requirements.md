@@ -114,6 +114,7 @@ Any Podman repair (via `--fix`, `--init`, or manual steps) **must maintain** the
 - Container HTTPS egress (distinguishes broken container network from broken runtime)
 - Registry connectivity (Docker Hub, Quay)
 - Image pull capability
+- Disk space: undersized VM disk, `/var` smaller than the disk, `/var` 90% full or more
 
 #### Fixes (interactive, with prompts):
 - Reconfigure rootful machines to rootless
@@ -123,6 +124,8 @@ Any Podman repair (via `--fix`, `--init`, or manual steps) **must maintain** the
 - Configure port 389 for rootless (sysctl)
 - Sync VM clock via chronyc
 - Recreate machine if memory is too low
+- Grow the machine disk if smaller than wanted (stops the machine)
+- Grow `/var` to fill the disk (`growpart`, `xfs_growfs`; online, never prunes)
 
 #### Modes:
 - `bin/podman_troubleshoot` – Run all checks

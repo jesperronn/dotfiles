@@ -165,6 +165,7 @@ scenario_vars() {
   case "$1" in
     run_fixture7_fix_force) echo "FIXTURE7_OUTPUT FIXTURE7_STATUS FIXTURE7_START_TMPDIR FIXTURE7_SHORT_TMPDIR" ;;
     run_fixture8_fix_force_lowmem) echo "FIXTURE8_OUTPUT FIXTURE8_STATUS FIXTURE8_CALLS" ;;
+    run_fixture_var) echo "VAR_OUTPUT VAR_STATUS VAR_GROW_CALLS" ;;
     run_fixture_vm_aaaa) echo "VMAAAA_OUTPUT VMAAAA_STATUS" ;;
     run_fixture[0-9]*) local n="${1#run_fixture}"; n="${n%%_*}"; echo "FIXTURE${n}_OUTPUT FIXTURE${n}_STATUS" ;;
   esac
@@ -983,7 +984,97 @@ test_vm_clock_runtime_auth_and_pull_checks_run_against_stubs() {
   assert_contains "$VMAAAA_OUTPUT" "[OK] \`podman pull docker.io/library/alpine:latest\`" "image pull check runs against the stub"
 }
 
+# <mode>: partition|filesystem (detect only), partitionfix, filesystemfix, partitiondeclined
+run_fixture_var() { scenario_get run_fixture_var "$@"; }
+run_fixture_var_uncached() {
+  local mode="$1"
+  local work_dir="" stub_dir="" layout="" flags=""
+
+  work_dir="$(mktemp -d)"
+  stub_dir="$work_dir/stub-bin"
+  make_stub_dir "$stub_dir"
+  mkdir -p "$work_dir/home" "$work_dir/podman"
+
+  setup_basic_podman_stub "$stub_dir"
+  setup_common_stubs "$stub_dir"
+  write_fast_rootless_test_stub "$stub_dir/docker_socket_rootless_test"
+
+  # 200GiB disk with a 99GiB partition, or a grown partition with the old filesystem.
+  layout="yes 214748364800 106836246016 106678648832"
+  [[ "$mode" != filesystem* ]] || layout="no 214748364800 214210428416 106678648832"
+  [[ "$mode" != *fix ]] || flags="--fix --force"
+  [[ "$mode" != *declined ]] || flags="--fix"
+
+  mv "$stub_dir/podman" "$stub_dir/podman.real"
+  write_stub "$stub_dir/podman" '
+if [[ "${1:-}" == machine && "${2:-}" == ssh ]]; then
+  printf "%s\n" "$3" >>"'"$work_dir"'/ssh-calls"
+  case "$3" in
+    *var-layout*) echo "var-layout /dev/vda4 /dev/vda 4 xfs '"$layout"'"; exit 0 ;;
+    "df -P /var") printf "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/vda4 100 99 1 99%% /var\n"; exit 0 ;;
+    *xfs_growfs*) exit 0 ;;
+  esac
+fi
+if [[ "${1:-}" == machine && "${5:-}" == "{{.ConnectionInfo.PodmanSocket.Path}}" ]]; then
+  : >"'"$work_dir"'/api.sock"
+  echo "'"$work_dir"'/api.sock"
+  exit 0
+fi
+exec "$(dirname "$0")/podman.real" "$@"
+'
+
+  capture_command VAR_OUTPUT VAR_STATUS env \
+    NO_COLOR=1 \
+    HOME="$work_dir/home" \
+    TMPDIR="$work_dir" \
+    PATH="$stub_dir:$PATH" \
+    PODMAN_TROUBLESHOOT_STABILITY_SLEEP_SECONDS=0 \
+    PODMAN_TROUBLESHOOT_DOCKER_SOCK="$work_dir/home/docker.sock" \
+    PODMAN_TROUBLESHOOT_DOCKER_SOCKET_TEST_BIN="$stub_dir/docker_socket_rootless_test" \
+    bash --noprofile --norc -c "cd '$work_dir' && '$SCRIPT_UNDER_TEST' $flags </dev/null"
+
+  # The probe itself mentions growpart --dry-run, so record only the grow commands.
+  VAR_GROW_CALLS="$(grep '^sudo ' "$work_dir/ssh-calls" || true)"
+  rm -rf "$work_dir"
+}
+
+test_small_var_partition_is_reported_without_changes() {
+  run_fixture_var partition
+  assert_contains "$VAR_OUTPUT" "/var partition /dev/vda4 is 99GiB on a 200GiB disk" "partition smaller than the disk is reported"
+  assert_contains "$VAR_OUTPUT" "podman machine ssh 'sudo growpart /dev/vda 4 && sudo xfs_growfs /var'" "fix command is printed"
+  assert_contains "$VAR_OUTPUT" "VM disk is 99% full" "low free space is reported"
+  assert_eq "" "$VAR_GROW_CALLS" "detect mode grows nothing"
+}
+
+test_small_var_filesystem_is_reported_without_changes() {
+  run_fixture_var filesystem
+  assert_contains "$VAR_OUTPUT" "/var filesystem is 99GiB on a 199GiB partition" "filesystem smaller than its partition is reported"
+  assert_eq "" "$VAR_GROW_CALLS" "detect mode grows nothing"
+}
+
+test_fix_grows_var_partition_and_filesystem() {
+  run_fixture_var partitionfix
+  assert_status "0" "$VAR_STATUS" "--fix --force completes"
+  assert_contains "$VAR_OUTPUT" "[OK] /var grown to fill the VM disk" "--fix reports the growth"
+  assert_eq "sudo growpart /dev/vda 4 && sudo xfs_growfs /var" "$VAR_GROW_CALLS" "--fix grows partition then filesystem"
+}
+
+test_fix_grows_only_filesystem_when_partition_is_full_size() {
+  run_fixture_var filesystemfix
+  assert_status "0" "$VAR_STATUS" "--fix --force completes"
+  assert_eq "sudo xfs_growfs /var" "$VAR_GROW_CALLS" "--fix skips growpart"
+}
+
+test_fix_does_not_grow_var_without_confirmation() {
+  run_fixture_var partitiondeclined
+  assert_contains "$VAR_OUTPUT" "skipping: grow /var inside the VM" "--fix asks before growing"
+  assert_eq "" "$VAR_GROW_CALLS" "unconfirmed --fix grows nothing"
+}
+
 if (( $# == 0 )); then
+  for mode in partition filesystem partitionfix filesystemfix partitiondeclined; do
+    scenario_start run_fixture_var "$mode"
+  done
   scenario_start run_fixture1_log_health_healthy
   scenario_start run_fixture2_log_health_journald
   scenario_start run_fixture3_log_health_emergency

@@ -22,6 +22,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 #                          PODMAN_TROUBLESHOOT_MIN_MEMORY_MB, and grows its disk
 #                          (stopping it) if smaller than
 #                          PODMAN_TROUBLESHOOT_MACHINE_DISK_GB.
+#                          Grows the VM's /var partition and filesystem to fill
+#                          the disk (online; nothing is stopped or deleted).
 #       --force            Skip prompts when --fix is set.
 #       --verbose          Show progress for long-running checks.
 #       --log-health       Log health check failures to a file.
@@ -723,11 +725,87 @@ machine_disk_too_small() {
   [[ "$disk_gb" =~ ^[0-9]+$ ]] && (( disk_gb < MACHINE_DISK_GB ))
 }
 
-# Reports a disk smaller than MACHINE_DISK_GB, and a nearly full /var in the VM.
+# Runs inside the VM and changes nothing. Prints one line:
+# var-layout <partition> <disk> <number> <fstype> <growable> <disk B> <partition B> <fs B>
+VAR_LAYOUT_PROBE='dev=$(findmnt -vno SOURCE /var) && disk=/dev/$(lsblk -ndo PKNAME "$dev") && num=$(cat "/sys/class/block/${dev##*/}/partition") && plan=$(sudo growpart --dry-run "$disk" "$num" 2>&1); case "$plan" in CHANGE:*) grow=yes ;; NOCHANGE:*) grow=no ;; *) exit 1 ;; esac; echo "var-layout $dev $disk $num $(findmnt -no FSTYPE /var) $grow $(lsblk -bdno SIZE "$disk") $(lsblk -bdno SIZE "$dev") $(findmnt -bno SIZE /var)"'
+
+# Sets VAR_GROW_COMMAND (empty when /var already fills the disk) and VAR_GROW_REASON.
+# Returns 1 when the layout cannot be read.
+inspect_var_layout() {
+  local output="" status=0 tag dev disk num fstype growable disk_bytes part_bytes fs_bytes
+
+  VAR_GROW_COMMAND=""
+  VAR_GROW_REASON=""
+  capture_command_with_timeout output status 15 podman machine ssh "$VAR_LAYOUT_PROBE"
+  read -r tag dev disk num fstype growable disk_bytes part_bytes fs_bytes \
+    <<<"$(printf '%s\n' "$output" | grep '^var-layout ')"
+  [[ $status -eq 0 && "$tag" == "var-layout" && "$fs_bytes" =~ ^[0-9]+$ ]] || return 1
+  # Only XFS (the Fedora CoreOS default) is handled.
+  [[ "$fstype" == "xfs" ]] || return 0
+
+  if [[ "$growable" == "yes" ]]; then
+    VAR_GROW_REASON="/var partition $dev is $((part_bytes >> 30))GiB on a $((disk_bytes >> 30))GiB disk"
+    VAR_GROW_COMMAND="sudo growpart $disk $num && sudo xfs_growfs /var"
+  elif (( fs_bytes * 100 < part_bytes * 95 )); then
+    VAR_GROW_REASON="/var filesystem is $((fs_bytes >> 30))GiB on a $((part_bytes >> 30))GiB partition"
+    VAR_GROW_COMMAND="sudo xfs_growfs /var"
+  fi
+}
+
+check_var_layout() {
+  if ! inspect_var_layout; then
+    log_action "could not read the /var partition layout in the VM; skipping"
+    return 0
+  fi
+  if [[ -z "$VAR_GROW_COMMAND" ]]; then
+    log_ok "/var fills the VM disk"
+    return 0
+  fi
+
+  FAILURES=$((FAILURES + 1))
+  log_troubleshoot "$VAR_GROW_REASON"
+  printf "    next: run %s --fix, or: podman machine ssh '%s'\n" "$SCRIPT_NAME" "$VAR_GROW_COMMAND"
+}
+
+fix_var_layout() {
+  if ! inspect_var_layout; then
+    log_action "could not read the /var partition layout in the VM; skipping"
+    return 0
+  fi
+  if [[ -z "$VAR_GROW_COMMAND" ]]; then
+    log_ok "/var fills the VM disk"
+    return 0
+  fi
+
+  log_troubleshoot "$VAR_GROW_REASON"
+  run_fix_step \
+    "/var grown to fill the VM disk" \
+    "grow /var inside the VM ($VAR_GROW_COMMAND; online, cannot be shrunk again)" \
+    podman machine ssh "$VAR_GROW_COMMAND"
+}
+
+check_var_usage() {
+  local output="" status=0 used=""
+
+  capture_command_with_timeout output status 15 podman machine ssh 'df -P /var'
+  used="$(printf '%s\n' "$output" | awk 'END { sub(/%$/, "", $5); print $5 }')"
+  [[ $status -eq 0 && "$used" =~ ^[0-9]+$ ]] || return 0
+  if (( used >= 90 )); then
+    FAILURES=$((FAILURES + 1))
+    log_troubleshoot "VM disk is ${used}% full"
+    printf '    next: review usage with: podman system df\n'
+    printf '    next: remove images no container uses with: podman image prune -a\n'
+  else
+    log_ok "VM disk is ${used}% full"
+  fi
+}
+
+# Reports a disk smaller than MACHINE_DISK_GB, a /var that does not fill the disk,
+# and a nearly full /var.
 check_machine_disk() {
   log_section "Machine Disk"
 
-  local machine_name="" disk_gb="" output="" status=0 used=""
+  local machine_name="" disk_gb=""
 
   machine_name="$(podman_current_machine_name || true)"
   if [[ -z "$machine_name" ]]; then
@@ -744,17 +822,8 @@ check_machine_disk() {
     log_ok "machine disk is ${disk_gb}GiB"
   fi
 
-  capture_command_with_timeout output status 15 podman machine ssh 'df -P /var'
-  used="$(printf '%s\n' "$output" | awk 'END { sub(/%$/, "", $5); print $5 }')"
-  [[ $status -eq 0 && "$used" =~ ^[0-9]+$ ]] || return 0
-  if (( used >= 90 )); then
-    FAILURES=$((FAILURES + 1))
-    log_troubleshoot "VM disk is ${used}% full"
-    printf '    next: review usage with: podman system df\n'
-    printf '    next: remove images no container uses with: podman image prune -a\n'
-  else
-    log_ok "VM disk is ${used}% full"
-  fi
+  check_var_layout
+  check_var_usage
 }
 
 # Creates the tracked Podman machine if missing (using MACHINE_CPUS/MACHINE_MEMORY_MB),
@@ -954,6 +1023,9 @@ connection: $connection_name"
   else
     log_ok "rootless privileged port floor already allows port 389"
   fi
+
+  fix_var_layout || return 1
+  check_var_usage
 
   local host_epoch vm_epoch clock_drift
   host_epoch="$(date +%s)"
