@@ -106,6 +106,22 @@ test_raw_deflate_location() {
   assert_contains "$out" "Substantial" "shows RequestedAuthnContext"
 }
 
+test_detects_alternate_base64_decode_flag() {
+  local stub_dir="$FIXTURES/alternate-base64"
+  local out status
+  mkdir -p "$stub_dir"
+  cat >"$stub_dir/base64" <<'STUB'
+#!/usr/bin/env bash
+[[ "$1" == -D ]] || exit 1
+exec python3 -c 'import base64, sys; sys.stdout.buffer.write(base64.b64decode(sys.stdin.buffer.read(), validate=True))'
+STUB
+  chmod +x "$stub_dir/base64"
+
+  capture_command out status env PATH="$stub_dir:$PATH" "$BIN" < <(printf '%s' "$RAW")
+  assert_status 0 "$status" "decodes with a base64 that accepts only -D"
+  assert_contains "$out" "<saml2p:AuthnRequest" "alternate decode flag produces XML"
+}
+
 test_zlib_wrapped_location() {
   capture_command out status "$BIN" < <(printf '%s' "$ZLIB")
   assert_status 0 "$status" "zlib-wrapped Location exits 0 (fallback)"

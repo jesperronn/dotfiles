@@ -34,6 +34,16 @@ HELP
     exit 0
 fi
 
+# Test decoding itself so the choice follows the base64 on PATH.
+if [[ "$(printf 'YQ==' | base64 -d 2>/dev/null)" == a ]]; then
+    BASE64_CMD=(base64 -d)
+elif [[ "$(printf 'YQ==' | base64 -D 2>/dev/null)" == a ]]; then
+    BASE64_CMD=(base64 -D)
+else
+    printf 'saml-curly: base64 has no supported decode flag\n' >&2
+    exit 1
+fi
+
 if [ "${1:-}" == "" ]; then
     data="$(cat)"                              # stdin: a Location header/query
 else
@@ -45,7 +55,7 @@ sed -n 's/^[Ll]ocation:[[:space:]]*//p' | \
 sed -n 's#.*[Ss]AMLRequest=\([^&]*\).*#\1#p' | \
 sed -e 's/%2[Bb]/+/g' -e 's/%2[Ff]/\//g' -e 's/%3[Dd]/=/g' | \
 tr -d '\r\n' | \
-base64 -D 2>/dev/null | \
+"${BASE64_CMD[@]}" 2>/dev/null | \
 python3 -c '
 import sys, zlib
 d = sys.stdin.buffer.read()

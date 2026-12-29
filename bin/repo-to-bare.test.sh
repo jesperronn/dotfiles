@@ -20,9 +20,7 @@ test_bare_conversion() {
   trap "rm -rf '$testdir'" RETURN
 
   cd "$testdir"
-  mkdir -p repo/.git
-  touch repo/test.txt
-  echo "test" > repo/test.txt
+  make_git_repo repo
 
   "$REPO_TO_BARE" >/dev/null 2>&1
   [[ ! -d repo/.git ]] || exit 1

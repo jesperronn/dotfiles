@@ -25,16 +25,26 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+# GNU and recent BSD find accept depth bounds; older BSD find uses -depth n.
+if find /dev/null -mindepth 2 -maxdepth 2 -print0 >/dev/null 2>&1; then
+  FIND_CMD=(find . -mindepth 2 -maxdepth 2)
+elif find /dev/null -depth 2 -print0 >/dev/null 2>&1; then
+  FIND_CMD=(find . -depth 2)
+else
+  printf 'repo-to-bare.sh: find does not support selecting an exact depth\n' >&2
+  exit 1
+fi
+
 while IFS= read -r -d '' dirname; do
   echo converting "$dirname":
-  
+
   newname=$(dirname "$dirname").git
-  
+
   cp -R "$dirname" "$newname"
   git -C "$newname" config core.bare true
-done < <(find . -depth 2 -type d -name .git -print0)
+done < <("${FIND_CMD[@]}" -type d -name .git -print0)
 
 
 while IFS= read -r -d '' dirname; do
   rm -rf "$dirname"
-done < <(find . -depth 2 -type d -name .git -print0)
+done < <("${FIND_CMD[@]}" -type d -name .git -print0)
