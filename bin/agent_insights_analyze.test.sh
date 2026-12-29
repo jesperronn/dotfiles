@@ -96,7 +96,7 @@ run_analyze() {
   rm -rf "$CALLS" "$MARKER" "$TEST_TMP/prompts"; mkdir -p "$TEST_TMP/prompts"
   PROMPT_DIR="$TEST_TMP/prompts" STUB_MODE="$mode" STATUS=0
   export PROMPT_DIR STUB_MODE
-  HOME="$TEST_TMP/home" "$SCRIPT_UNDER_TEST" omp analyze --root "$ROOT" --llm "$STUB" "$@" >"$TEST_TMP/out" 2>"$TEST_TMP/err" || STATUS=$?
+  HOME="$HOME_DIR" "$SCRIPT_UNDER_TEST" omp analyze --root "$ROOT" --llm "$STUB" "$@" >"$TEST_TMP/out" 2>"$TEST_TMP/err" || STATUS=$?
   OUT="$(<"$TEST_TMP/out")"
   ERR="$(<"$TEST_TMP/err")"
 }
@@ -175,7 +175,7 @@ test_html_default_path_charts_and_suggestions() {
   run_analyze ok
   local file today
   today="$(date +%F)"
-  file="$TEST_TMP/home/.cache/agent_insights/omp-$today.html"
+  file="$HOME_DIR/.cache/agent_insights/omp-$today.html"
   assert_status "0" "$STATUS" "html default exits 0"
   assert_eq "" "$OUT" "nothing on stdout by default"
   assert_contains "$ERR" "wrote $file" "final path printed to stderr"
@@ -318,7 +318,7 @@ test_open_countdown_without_open_flag() {
 
   # One real PTY case covers the actual keypress; other keys use the stubbed unit test.
   local got
-  got="$(PATH="$TEST_TMP/bin:$PATH" HOME="$TEST_TMP/home" STUB_MODE=ok PROMPT_DIR="$TEST_TMP/prompts" \
+  got="$(PATH="$TEST_TMP/bin:$PATH" HOME="$HOME_DIR" STUB_MODE=ok PROMPT_DIR="$TEST_TMP/prompts" \
     AGENT_INSIGHTS_OPEN_WAIT_SECONDS=1 python3 - "$SCRIPT_UNDER_TEST" "$ROOT" "$STUB" "$TEST_TMP/q.html" <<'PY'
 import os, pty, sys
 script, root, stub, out = sys.argv[1:5]
@@ -348,16 +348,16 @@ PY
 
 test_mode_flags_that_do_not_apply_are_errors() {
   local out status=0
-  out="$(HOME="$TEST_TMP/home" "$SCRIPT_UNDER_TEST" omp --root "$ROOT" --batch-size 200 --open 2>&1)" || status=$?
+  out="$(HOME="$HOME_DIR" "$SCRIPT_UNDER_TEST" omp --root "$ROOT" --batch-size 200 --open 2>&1)" || status=$?
   assert_eq "2" "$status" "analyze flags in report mode exit 2"
   assert_contains "$out" "only apply to analyze or tune, not report" "error names the mode problem"
   assert_contains "$out" "try: agent_insights omp analyze --open --batch-size 200" "error suggests the working command"
   status=0
-  out="$(HOME="$TEST_TMP/home" "$SCRIPT_UNDER_TEST" omp analyze --root "$ROOT" --model foo 2>&1)" || status=$?
+  out="$(HOME="$HOME_DIR" "$SCRIPT_UNDER_TEST" omp analyze --root "$ROOT" --model foo 2>&1)" || status=$?
   assert_eq "2" "$status" "tune flag in analyze mode exits 2"
   assert_contains "$out" "try: agent_insights omp tune --model foo" "error suggests tune"
   status=0
-  out="$(HOME="$TEST_TMP/home" "$SCRIPT_UNDER_TEST" omp --root "$ROOT" 2>&1)" || status=$?
+  out="$(HOME="$HOME_DIR" "$SCRIPT_UNDER_TEST" omp --root "$ROOT" 2>&1)" || status=$?
   assert_eq "0" "$status" "plain report still works"
 }
 
@@ -408,9 +408,8 @@ test_project_filter_narrows_digest() {
 
 # HOME with fake config + instruction files for every harness (secrets inside must never reach the stub).
 build_home() {
-  local h="$TEST_TMP/home"
-  mkdir -p "$h/.omp/agent" "$h/.pi/agent" "$h/.codex" "$h/.copilot"
-  cat >"$h/.omp/agent/config.yml" <<'CFG'
+  mkdir -p "$HOME_DIR/.omp/agent" "$HOME_DIR/.pi/agent" "$HOME_DIR/.codex" "$HOME_DIR/.copilot"
+  cat >"$HOME_DIR/.omp/agent/config.yml" <<'CFG'
 apiKey: sk-omp1234567890abcdef
 maxTokens: 8192
 contextWindow: 131072
@@ -419,13 +418,13 @@ magicKeywords:
   - ultrawork
 githubToken: plainsecretvalue
 CFG
-  printf 'models:\n  - name: qwen-omp\n    api_key: sk-models1234567890abc\n' >"$h/.omp/agent/models.yml"
-  printf '{"defaultModel":"pi-model","apiKey":"sk-pi1234567890abcdef","maxTokens":4096}\n' >"$h/.pi/agent/settings.json"
-  printf 'model = "codex-model"\nopenai_api_key = "sk-codex1234567890abc"\n' >"$h/.codex/config.toml"
-  printf '{"model":"copilot-model","token":"ghp_0123456789abcdefghijklmnop"}\n' >"$h/.copilot/config.json"
-  : >"$h/.codex/AGENTS.md"
-  printf -- '- Always run lint before done RULE-ALREADY-THERE\n' >"$h/.copilot/copilot-instructions.md"
-  touch -t 202608151200 "$h/.omp/agent/config.yml"
+  printf 'models:\n  - name: qwen-omp\n    api_key: sk-models1234567890abc\n' >"$HOME_DIR/.omp/agent/models.yml"
+  printf '{"defaultModel":"pi-model","apiKey":"sk-pi1234567890abcdef","maxTokens":4096}\n' >"$HOME_DIR/.pi/agent/settings.json"
+  printf 'model = "codex-model"\nopenai_api_key = "sk-codex1234567890abc"\n' >"$HOME_DIR/.codex/config.toml"
+  printf '{"model":"copilot-model","token":"ghp_0123456789abcdefghijklmnop"}\n' >"$HOME_DIR/.copilot/config.json"
+  : >"$HOME_DIR/.codex/AGENTS.md"
+  printf -- '- Always run lint before done RULE-ALREADY-THERE\n' >"$HOME_DIR/.copilot/copilot-instructions.md"
+  touch -t 202608151200 "$HOME_DIR/.omp/agent/config.yml"
 }
 
 test_redaction_is_key_precise() {
@@ -507,7 +506,8 @@ PY
   done
 }
 
-HOME_DIR="$TEST_TMP/home"
+# Exercise path redaction even on hosts with a short temporary directory.
+HOME_DIR="$TEST_TMP/home-0123456789abcdef0123456789abcdef"
 build_fixture
 build_home
 run_tests "$@"

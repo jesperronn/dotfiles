@@ -363,8 +363,10 @@ def load_config_files(candidates):
             text = redact_config(fh.read())
         if len(text) > CONFIG_CHARS:
             text = text[:CONFIG_CHARS] + "\n[truncated]"
-        shown = common.redact_secrets(os.path.abspath(full))
-        shown = "~" + shown[len(home):] if shown.startswith(home) else shown
+        shown = os.path.abspath(full)
+        if shown.startswith(home + os.sep):
+            shown = "~" + shown[len(home):]
+        shown = common.redact_secrets(shown)
         modified = datetime.fromtimestamp(os.path.getmtime(full), timezone.utc).strftime("%Y-%m-%d")
         blocks.append(f"--- {shown} (modified {modified} UTC) ---\n{text}")
         included.append((shown, len(text.encode()), origin))
