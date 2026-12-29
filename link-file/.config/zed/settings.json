@@ -7,6 +7,7 @@
 // custom settings, run `zed: open default settings` from the
 // command palette (cmd-shift-p / ctrl-shift-p)
 {
+  "context_servers": {"semble": {"command": "uvx", "args": ["--from", "semble[mcp]==0.9.2", "semble"]}},
   "cli_default_open_behavior": "new_window",
   "terminal": {
     "font_size": 13.0,
