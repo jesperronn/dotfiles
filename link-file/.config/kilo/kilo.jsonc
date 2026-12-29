@@ -1,4 +1,5 @@
 {
+  "mcp": {"semble": {"command": ["uvx", "--from", "semble[mcp]==0.9.2", "semble"], "type": "local", "enabled": true}},
   "$schema": "https://app.kilo.ai/config.json",
   "auto_collapse_reasoning": true,
   "terminal_command_display": "collapsed",

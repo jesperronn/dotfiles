@@ -1,8 +1,7 @@
 {
-  "lastChangelogVersion": "1.10.0",
+  "lastChangelogVersion": "1.12.0",
   "theme": "dark",
   "defaultProvider": "omlx",
   "defaultModel": "Qwen4-35B-A3B-oQ4e-mtp",
-  "skills": [
-  ]
+  "skills": []
 }
