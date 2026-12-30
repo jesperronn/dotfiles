@@ -9,9 +9,10 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TEST_COLOR_ENABLED=0
 TEST_COLOR_MODE="auto"
 TEST_VERBOSE=0
+TEST_JOBS=""
 TEST_REQUESTED_FILES=()
 TEST_FILES=()
-TEST_OP_GUARD_DIR=""
+TEST_WORK_DIR=""
 
 TEST_C_RESET=$'\033[0m'
 TEST_C_BOLD=$'\033[1m'
@@ -26,6 +27,7 @@ test_reset_state() {
   TEST_COLOR_ENABLED=0
   TEST_COLOR_MODE="auto"
   TEST_VERBOSE=0
+  TEST_JOBS=""
   TEST_REQUESTED_FILES=()
   TEST_FILES=()
 }
@@ -55,15 +57,17 @@ test_usage() {
   printf 'Run executable shell test files.\n'
   printf "With no arguments, all shell test files under \`bin/\` are run.\n"
   printf "Use \`--verbose\` to show per-test \`RUN\` lines from the shared test helper.\n\n"
-  printf '%sUsage:%s %sbin/runtests%s [%s--verbose%s] [%s--color%s|%s--no-color%s] [%stest-file ...%s]\n\n' \
+  printf '%sUsage:%s %sbin/runtests%s [%s--verbose%s] [%s--color%s|%s--no-color%s] [%s--jobs N%s] [%stest-file ...%s]\n\n' \
     "$section_style" "$reset_style" \
     "$tool_style" "$reset_style" \
+    "$flag_style" "$reset_style" \
     "$flag_style" "$reset_style" \
     "$flag_style" "$reset_style" \
     "$flag_style" "$reset_style" \
     "$placeholder_style" "$reset_style"
   printf '%sOptions:%s\n' "$section_style" "$reset_style"
   printf "  %s--verbose%s          Show per-test \`RUN\` lines from the shared test helper.\n" "$flag_style" "$reset_style"
+  printf '  %s-j, --jobs N%s       Test files to run at once (default: CPU count; 1 streams output).\n' "$flag_style" "$reset_style"
   printf '  %s--color%s            Force colored output.\n' "$flag_style" "$reset_style"
   printf '  %s--no-color%s         Disable colored output.\n' "$flag_style" "$reset_style"
   printf '  %s-h, --help%s         Show this help.\n\n' "$flag_style" "$reset_style"
@@ -118,31 +122,67 @@ run_test_file() {
     return 1
   fi
 
-  local status=0
-  BASH_TEST_VERBOSE="$verbose" "$test_file" || status=$?
+  # A fake `op` first on PATH keeps tests away from 1Password. Each test file gets
+  # its own, so a call is blamed on the right file. Tests that need `op` prepend
+  # their own stub, which wins over this one.
+  local guard_dir="" status=0
+  guard_dir="$(mktemp -d "$TEST_WORK_DIR/op-guard.XXXXXX")"
+  cat >"$guard_dir/op" <<'STUB'
+#!/bin/sh
+echo "op $*" >>"$(dirname "$0")/calls"
+echo "op is blocked during tests" >&2
+exit 1
+STUB
+  chmod +x "$guard_dir/op"
 
-  if [[ -n "$TEST_OP_GUARD_DIR" && -s "$TEST_OP_GUARD_DIR/calls" ]]; then
+  # Background jobs start with SIGINT and SIGQUIT ignored, which a shell cannot
+  # undo; restore them so tests of interrupt handling work in parallel runs.
+  PATH="$guard_dir:$PATH" BASH_TEST_VERBOSE="$verbose" \
+    perl -e '$SIG{INT} = $SIG{QUIT} = "DEFAULT"; exec { $ARGV[0] } @ARGV; die "$!\n"' "$test_file" || status=$?
+
+  if [[ -s "$guard_dir/calls" ]]; then
     color_print "$TEST_C_RED" "[FAIL] test called the 1Password CLI; mock it:" >&2
-    cat "$TEST_OP_GUARD_DIR/calls" >&2
-    rm "$TEST_OP_GUARD_DIR/calls"
+    cat "$guard_dir/calls" >&2
     return 1
   fi
 
   return "$status"
 }
 
-# Put a fake `op` first on PATH so no test can reach 1Password.
-# Tests that need `op` prepend their own stub, which wins over this one.
-install_op_guard() {
-  TEST_OP_GUARD_DIR="$(mktemp -d)"
-  cat >"$TEST_OP_GUARD_DIR/op" <<'STUB'
-#!/bin/sh
-echo "op $*" >>"$(dirname "$0")/calls"
-echo "op is blocked during tests" >&2
-exit 1
-STUB
-  chmod +x "$TEST_OP_GUARD_DIR/op"
-  export PATH="$TEST_OP_GUARD_DIR:$PATH"
+default_jobs() {
+  getconf _NPROCESSORS_ONLN 2>/dev/null || printf '1\n'
+}
+
+# Run the test files $1 at a time and print each file's output in order, as soon
+# as that file and all before it have finished. Returns the number of failures.
+run_test_files_parallel() {
+  local jobs="$1"
+  local -a pids=()
+  local i=0 next=0 running=0 failures=0
+
+  for i in "${!TEST_FILES[@]}"; do
+    if (( running >= jobs )); then
+      wait -n || true
+      running=$((running - 1))
+    fi
+    (
+      status=0
+      run_test_file "${TEST_FILES[i]}" "$TEST_VERBOSE" || status=$?
+      printf '%s\n' "$status" >"$TEST_WORK_DIR/$i.status"
+    ) >"$TEST_WORK_DIR/$i.log" 2>&1 </dev/null &
+    pids+=("$!")
+    running=$((running + 1))
+  done
+
+  for next in "${!TEST_FILES[@]}"; do
+    wait "${pids[next]}" 2>/dev/null || true
+    cat "$TEST_WORK_DIR/$next.log"
+    if [[ "$(cat "$TEST_WORK_DIR/$next.status" 2>/dev/null)" != "0" ]]; then
+      failures=$((failures + 1))
+    fi
+  done
+
+  return "$failures"
 }
 
 test_parse_opts() {
@@ -155,6 +195,14 @@ test_parse_opts() {
         ;;
       --verbose)
         TEST_VERBOSE=1
+        ;;
+      -j|--jobs)
+        if [[ ! "${2:-}" =~ ^[1-9][0-9]*$ ]]; then
+          printf '%s needs a positive number\n' "$1" >&2
+          return 2
+        fi
+        TEST_JOBS="$2"
+        shift
         ;;
       --color)
         TEST_COLOR_MODE="always"
@@ -193,14 +241,19 @@ run_main() {
     return 1
   fi
 
-  install_op_guard
-  trap 'rm -rf "$TEST_OP_GUARD_DIR"' EXIT
+  TEST_WORK_DIR="$(mktemp -d)"
+  trap 'rm -rf "$TEST_WORK_DIR"' EXIT
 
-  for test_file in "${TEST_FILES[@]}"; do
-    if ! run_test_file "$test_file" "$TEST_VERBOSE"; then
-      failures=$((failures + 1))
-    fi
-  done
+  local jobs="${TEST_JOBS:-$(default_jobs)}"
+  if (( jobs == 1 || ${#TEST_FILES[@]} == 1 )); then
+    for test_file in "${TEST_FILES[@]}"; do
+      if ! run_test_file "$test_file" "$TEST_VERBOSE"; then
+        failures=$((failures + 1))
+      fi
+    done
+  else
+    run_test_files_parallel "$jobs" || failures=$?
+  fi
 
   if [[ $failures -eq 0 ]]; then
     color_print "${TEST_C_BOLD}${TEST_C_GREEN}" "TEST SUMMARY: all test files passed"

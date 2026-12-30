@@ -4,6 +4,10 @@
 
 set -euo pipefail
 
+# Tests never read the developer's git config: it may sign commits with a real key,
+# run hooks or apply templates.
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TEMPLATE_DIR=''
+
 BASH_TEST_VERBOSE="${BASH_TEST_VERBOSE:-0}"
 BASH_TEST_ASSERTIONS=0
 BASH_TEST_CASES=0
@@ -149,6 +153,9 @@ run_test_function() {
   local start_time="" end_time="" elapsed=""
 
   test_run "$test_name"
+  if declare -F setup_each_test >/dev/null; then
+    setup_each_test "$test_name"
+  fi
   start_time="${EPOCHREALTIME/,/.}"
   "$test_name"
   end_time="${EPOCHREALTIME/,/.}"
@@ -158,6 +165,60 @@ run_test_function() {
     elapsed="$(awk -v s="$start_time" -v e="$end_time" 'BEGIN { printf "%.2f", e - s }')"
     bash_test_color_print "${BASH_TEST_C_CYAN}" "[TIME] $test_name: ${elapsed}s"
   fi
+}
+
+bash_test_names() {
+  declare -F | awk '$3 ~ /^test_/ && $3 !~ /^test_(run|pass|fail)$/ {print $3}' | sort
+}
+
+# Like run_tests, but runs the test functions concurrently and prints their output
+# in order. Tests must not share writable state: if the file defines setup_each_test,
+# it is called with the test name before each test to create a private fixture.
+# Named tests and --verbose run serially, so per-test timings stay meaningful.
+run_tests_parallel() {
+  local results="" name="" i=0 failed=0 assertions=0 count=0 start="${EPOCHREALTIME/,/.}"
+  local -a names=() pids=()
+
+  if [[ $# -gt 0 || "${BASH_TEST_VERBOSE}" == "1" ]]; then
+    run_tests "$@"
+    return
+  fi
+
+  mapfile -t names < <(bash_test_names)
+  if [[ ${#names[@]} -eq 0 ]]; then
+    printf 'No test functions found.\n' >&2
+    return 1
+  fi
+
+  results="$(mktemp -d)"
+  for name in "${names[@]}"; do
+    (
+      if declare -F setup_each_test >/dev/null; then
+        setup_each_test "$name"
+      fi
+      "$name"
+      printf '%s' "$BASH_TEST_ASSERTIONS" >"$results/$name.count"
+    ) >"$results/$name.log" 2>&1 &
+    pids+=("$!")
+  done
+
+  for i in "${!names[@]}"; do
+    wait "${pids[i]}" || failed=1
+    cat "$results/${names[i]}.log"
+    if [[ -e "$results/${names[i]}.count" ]]; then
+      count="$(<"$results/${names[i]}.count")"
+      assertions=$((assertions + count))
+    else
+      failed=1
+    fi
+  done
+  rm -rf "$results"
+  [[ "$failed" == "0" ]] || return 1
+
+  bash_test_color_print "${BASH_TEST_C_BOLD}${BASH_TEST_C_GREEN}" \
+    "SUMMARY: ${#names[@]} test(s), ${assertions} assertion(s), $(
+      awk -v s="$start" -v e="${EPOCHREALTIME/,/.}" 'BEGIN { printf "%.2f", e - s }'
+    )s"
 }
 
 run_tests() {
@@ -181,7 +242,7 @@ run_tests() {
   if [[ ${#requested_tests[@]} -gt 0 ]]; then
     test_names=("${requested_tests[@]}")
   else
-    mapfile -t test_names < <(declare -F | awk '{print $3}' | rg '^test_' | rg -v '^test_(run|pass|fail)$' | sort)
+    mapfile -t test_names < <(bash_test_names)
   fi
 
   if [[ ${#test_names[@]} -eq 0 ]]; then
