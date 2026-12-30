@@ -17,20 +17,12 @@ This skill owns:
 
 ## Template Files
 
-This skill includes starter templates under `assets/`:
-- `assets/script-template.test.sh`
-- `assets/bin-test-template`
-- `assets/bin-lint-template`
+Start from these under `assets/`:
+- `script-template.test.sh`: a new sibling test file
+- `bin-test-template`: creating or replacing a repo `bin/test`
+- `bin-lint-template`: creating or replacing a repo `bin/lint`
 
-Use them when you want a concrete starting point instead of retyping the structure.
-
-If the task is mainly about interactive CLI structure, sourceable orchestration, or overall Bash UX, also use `fancy-interactive-bash`. Keep the test-specific rules here.
-
-## Scope
-
-Prefer this split:
-- `fancy-interactive-bash`: script structure, option parsing, composability, color UX, orchestration
-- `bash-shell-testing`: tests, assertions, test runners, lint runners, validation workflow
+For CLI structure, option parsing, color UX or orchestration, also use `fancy-interactive-bash`.
 
 ## Core Rules
 
@@ -38,7 +30,7 @@ Prefer this split:
 - Make every `*.test.sh` executable.
 - Test files must be runnable directly, not only through `bash path/to/test`.
 - Keep tests non-interactive by default so `bin/test` never blocks.
-- Prefer unit tests that source helpers and stub side effects.
+- Prefer unit tests that source helpers; see "Stubs vs real tools" for what to stub.
 - Keep tests small, readable, and deterministic.
 - Cover at least one success path and one failure or edge case for each public command or helper.
 - For bug fixes, add a regression test first or alongside the fix.
@@ -60,7 +52,85 @@ Rules:
 - source shared test helpers
 - source the script under test when practical; prefer scripts that gate execution with `[[ "${BASH_SOURCE[0]}" == "$0" ]]`
 - end with `run_tests "$@"`
-- start from `assets/script-template.test.sh` when creating a new sibling test file
+
+## Stubs vs real tools
+
+Stub what is unsafe or unavailable, and run what merely differs.
+
+| The dependency | In tests | Examples |
+|---|---|---|
+| Needs secrets or network, changes the machine, or depends on what is running | Always stub | `op`, `curl`, `podman`, `launchctl`, `brew` |
+| Local and safe on temp files, but its options differ between macOS and GNU | Run the real one | `sed -i`, `base64 -d`/`-D`, `find -maxdepth`/`-depth`, `stat`, `date`, `script` |
+
+For tools whose options differ:
+
+- Detect by behaviour: try the operation on a tiny input and check the result, not `uname` or `--version`.
+- Use the tool on `PATH`. Do not switch the script under test to `gsed` because it is installed, or the BSD form is never tested.
+- Fail loudly when no known form works.
+- Do not stub these tools or replace them with shell functions: a fake only proves what we assumed. Two exceptions, both only while a test still runs the real tool:
+  - An extra test may fake one to reach a fallback branch the real tool can't.
+  - For speed, repeated calls may use a fake, if one test runs the real tool with the same flags and kind of input.
+- Run the tests on every platform you support. macOS locally and Ubuntu in CI each prove only their own tools.
+
+```bash
+# in the script: pick the form that actually works
+if [[ "$(printf 'YQ==' | base64 -d 2>/dev/null)" == a ]]; then
+  BASE64_CMD=(base64 -d)
+elif [[ "$(printf 'YQ==' | base64 -D 2>/dev/null)" == a ]]; then
+  BASE64_CMD=(base64 -D)
+else
+  printf 'no supported base64 decode flag\n' >&2
+  exit 1
+fi
+```
+
+```bash
+# in the test: no stub, so the platform's own base64 decodes
+test_decodes_with_the_real_base64() {
+  local output="" status=0
+  capture_command output status "$BIN" < <(printf '%s' "$RAW")
+  assert_status 0 "$status" "decodes with this platform's base64"
+  assert_contains "$output" "<saml2p:AuthnRequest" "real decode produces XML"
+}
+```
+
+For tools you stub:
+
+- Make the stub strict: fail on unexpected arguments, or record them and assert on them.
+
+```bash
+# in the test: a strict fake curl for a script that would otherwise use the network
+mkdir -p "$stub_dir"
+cat >"$stub_dir/curl" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"${CURL_LOG:?}"
+case "$*" in
+  "-fsS https://api.example.test/items") printf '{"items":[]}\n' ;;
+  *) printf 'unexpected curl call: %s\n' "$*" >&2; exit 1 ;;
+esac
+STUB
+chmod +x "$stub_dir/curl"
+
+test_list_calls_the_items_endpoint() {
+  local output="" status=0
+  capture_command output status env CURL_LOG="$stub_dir/curl.log" PATH="$stub_dir:$PATH" "$BIN" list
+  assert_status "0" "$status" "list succeeds"
+  assert_eq "-fsS https://api.example.test/items" "$(<"$stub_dir/curl.log")" "curl gets the expected arguments"
+}
+```
+
+A stub checks what your script sends, not that the real program accepts it, so check new flags against its help or docs.
+
+## Test speed
+
+- Measure first, per file. The cost is often process starts, not sleeps.
+- Look for waste, such as tests that run twice.
+- Run each distinct command once. Build expensive fixtures once, then copy them.
+- Give each test its own writable files, then run them in parallel.
+- When the test sources the script, write stubs as shell functions, not files.
+- Never wait for real time: make sleeps and poll intervals configurable.
+- Keep isolation: git config, `HOME` and host state stay out of reach.
+- Compare before and after under the same load, on wall time.
 
 ## `bin/test`
 
@@ -78,8 +148,6 @@ Rules:
 - support targeting one or more explicit test files
 - support a verbose mode that exposes per-test `RUN` lines when the test helper supports it
 
-- start from `assets/bin-test-template` when creating or replacing a repo `bin/test`
-
 ## `bin/lint`
 
 `bin/lint` should be the standard repository entrypoint for shell linting.
@@ -92,7 +160,6 @@ Rules:
 - fail non-zero on lint errors
 - keep output reproducible and easy to rerun
 - use the same color system as the rest of the Bash UX
-- start from `assets/bin-lint-template` when creating or replacing a repo `bin/lint`
 
 ## Validation Workflow
 
@@ -102,10 +169,3 @@ Default workflow:
 - run `bin/lint` for changed shell files
 - run `bin/test` before finishing
 - if a test seems to hang, check for interactive prompts and login-shell startup side effects first
-
-## Template Ownership
-
-Templates for these belong with this skill:
-- sibling `*.test.sh` file templates
-- repository `bin/test` templates
-- repository `bin/lint` templates
