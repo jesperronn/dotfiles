@@ -97,12 +97,13 @@ test_decodes_with_the_real_base64() {
 For tools you stub:
 
 - Make the stub strict: fail on unexpected arguments, or record them and assert on them.
+- Start simple stubs and overrides with `#!/bin/bash`, not `#!/usr/bin/env bash`: they start much faster (about 5 ms against 22 ms on one Mac). On macOS `/bin/bash` is 3.2, so no `mapfile`, associative arrays or `${var,,}`. A stub that needs newer Bash keeps `env bash`, as do test files and the scripts under test.
 
 ```bash
 # in the test: a strict fake curl for a script that would otherwise use the network
 mkdir -p "$stub_dir"
 cat >"$stub_dir/curl" <<'STUB'
-#!/usr/bin/env bash
+#!/bin/bash
 printf '%s\n' "$*" >>"${CURL_LOG:?}"
 case "$*" in
   "-fsS https://api.example.test/items") printf '{"items":[]}\n' ;;
