@@ -17,6 +17,7 @@ trap cleanup_test_temps EXIT
 
 # The stability probe sleeps 10s by default; stubs need no settle time
 export PODMAN_TROUBLESHOOT_STABILITY_SLEEP_SECONDS=0
+export PODMAN_TROUBLESHOOT_START_POLL_SECONDS=0
 
 make_stub_dir() {
   local stub_dir="$1"
@@ -157,6 +158,30 @@ esac
 SCENARIO_DIR="$(mktemp -d)"
 declare -A SCENARIO_PID=() SCENARIO_LOADED=()
 
+# A full run executes ~26 checks (~2s of process spawns), so scenarios that only
+# assert on one or two sections run just those checks plus the closing summary.
+# The default and --fix runs still execute the real script end to end.
+# Usage inside a scenario: "$CHECK_RUNNER" "check_a check_b" [script args]
+CHECK_RUNNER="$SCENARIO_DIR/run_checks"
+sed '/^run_main "\$@"$/d' "$SCRIPT_UNDER_TEST" >"$SCENARIO_DIR/podman_troubleshoot.lib"
+# Not write_stub: the script needs bash 5 (env bash), and must not run under set -e.
+printf '%s\n' '#!/usr/bin/env bash' "
+checks=\$1
+shift
+source '$SCENARIO_DIR/podman_troubleshoot.lib'
+SCRIPT_NAME=podman_troubleshoot
+SCRIPT_DIR='$DOTFILES_ROOT/bin'
+run_main() {
+  require_podman
+  parse_args \"\$@\"
+  local check
+  for check in \$checks; do \"\$check\"; done
+  print_recovery_hints
+}
+run_main \"\$@\"
+" >"$CHECK_RUNNER"
+chmod +x "$CHECK_RUNNER"
+
 # scenario_key <fn> [arg]  ->  "<fn>:<arg>"
 scenario_key() { printf '%s:%s' "$1" "${2:-}"; }
 
@@ -254,7 +279,7 @@ EOF
     PODMAN_TROUBLESHOOT_STABILITY_SLEEP_SECONDS=0 \
     PODMAN_TROUBLESHOOT_DOCKER_SOCK="$work_dir/home/docker.sock" \
     PODMAN_TROUBLESHOOT_DOCKER_SOCKET_TEST_BIN="$stub_dir/docker_socket_rootless_test" \
-    bash --noprofile --norc -c "cd '$work_dir' && '$SCRIPT_UNDER_TEST'"
+    bash --noprofile --norc -c "cd '$work_dir' && '$CHECK_RUNNER' 'check_machine_log_health'"
 
   rm -rf "$work_dir"
 }
@@ -287,7 +312,7 @@ EOF
     PODMAN_TROUBLESHOOT_STABILITY_SLEEP_SECONDS=0 \
     PODMAN_TROUBLESHOOT_DOCKER_SOCK="$work_dir/home/docker.sock" \
     PODMAN_TROUBLESHOOT_DOCKER_SOCKET_TEST_BIN="$stub_dir/docker_socket_rootless_test" \
-    bash --noprofile --norc -c "cd '$work_dir' && '$SCRIPT_UNDER_TEST'"
+    bash --noprofile --norc -c "cd '$work_dir' && '$CHECK_RUNNER' 'check_docker_socket_rootless check_machine_log_health'"
 
   rm -rf "$work_dir"
 }
@@ -322,7 +347,7 @@ EOF
     PODMAN_TROUBLESHOOT_STABILITY_SLEEP_SECONDS=0 \
     PODMAN_TROUBLESHOOT_DOCKER_SOCK="$work_dir/home/docker.sock" \
     PODMAN_TROUBLESHOOT_DOCKER_SOCKET_TEST_BIN="$stub_dir/docker_socket_rootless_test" \
-    bash --noprofile --norc -c "cd '$work_dir' && '$SCRIPT_UNDER_TEST'"
+    bash --noprofile --norc -c "cd '$work_dir' && '$CHECK_RUNNER' 'check_machine_log_health'"
 
   rm -rf "$work_dir"
 }
@@ -405,7 +430,7 @@ esac
     PODMAN_TROUBLESHOOT_STABILITY_SLEEP_SECONDS=0 \
     PODMAN_TROUBLESHOOT_DOCKER_SOCK="$work_dir/home/docker.sock" \
     PODMAN_TROUBLESHOOT_DOCKER_SOCKET_TEST_BIN="$stub_dir/docker_socket_rootless_test" \
-    bash --noprofile --norc -c "cd '$work_dir' && '$SCRIPT_UNDER_TEST'"
+    bash --noprofile --norc -c "cd '$work_dir' && '$CHECK_RUNNER' 'check_rootless_privileged_port_policy'"
 
   rm -rf "$work_dir"
 }
@@ -481,7 +506,7 @@ esac
     PODMAN_TROUBLESHOOT_STABILITY_SLEEP_SECONDS=0 \
     PODMAN_TROUBLESHOOT_DOCKER_SOCK="$work_dir/home/docker.sock" \
     PODMAN_TROUBLESHOOT_DOCKER_SOCKET_TEST_BIN="$stub_dir/docker_socket_rootless_test" \
-    bash --noprofile --norc -c "cd '$work_dir' && '$SCRIPT_UNDER_TEST'"
+    bash --noprofile --norc -c "cd '$work_dir' && '$CHECK_RUNNER' 'check_podman_machine_running_state'"
 
   rm -rf "$work_dir"
 }
@@ -508,7 +533,7 @@ run_fixture6_verbose_uncached() {
     PODMAN_TROUBLESHOOT_STABILITY_SLEEP_SECONDS=0 \
     PODMAN_TROUBLESHOOT_DOCKER_SOCK="$work_dir/home/docker.sock" \
     PODMAN_TROUBLESHOOT_DOCKER_SOCKET_TEST_BIN="$stub_dir/docker_socket_rootless_test" \
-    bash --noprofile --norc -c "cd '$work_dir' && '$SCRIPT_UNDER_TEST' --verbose"
+    bash --noprofile --norc -c "cd '$work_dir' && '$CHECK_RUNNER' 'check_local_client_versions check_vm_registry_ips' --verbose"
 
   rm -rf "$work_dir"
 }
@@ -925,6 +950,12 @@ fi
 exec "$(dirname "$0")/podman.real" "$@"
 '
   fi
+  local -a command=("$SCRIPT_UNDER_TEST")
+  case "$mode" in
+    broken) command=("$CHECK_RUNNER" check_vm_dns_and_registry) ;;
+    longsock) command=("$CHECK_RUNNER" check_podman_socket_path_length) ;;
+    smalldisk) command=("$CHECK_RUNNER" check_machine_disk) ;;
+  esac
   write_fast_rootless_test_stub "$stub_dir/docker_socket_rootless_test"
 
   capture_command VMAAAA_OUTPUT VMAAAA_STATUS env \
@@ -935,7 +966,7 @@ exec "$(dirname "$0")/podman.real" "$@"
     PODMAN_TROUBLESHOOT_STABILITY_SLEEP_SECONDS=0 \
     PODMAN_TROUBLESHOOT_DOCKER_SOCK="$work_dir/home/docker.sock" \
     PODMAN_TROUBLESHOOT_DOCKER_SOCKET_TEST_BIN="$stub_dir/docker_socket_rootless_test" \
-    bash --noprofile --norc -c "cd '$work_dir' && '$SCRIPT_UNDER_TEST'"
+    bash --noprofile --norc -c 'cd "$1" && shift && "$@"' _ "$work_dir" "${command[@]}"
 
   rm -rf "$work_dir"
 }
@@ -1071,7 +1102,27 @@ test_fix_does_not_grow_var_without_confirmation() {
   assert_eq "" "$VAR_GROW_CALLS" "unconfirmed --fix grows nothing"
 }
 
+test_default_run_executes_every_section() {
+  run_fixture_vm_aaaa healthy
+  local section=""
+  for section in "Podman Socket Connection" "Machine Log Health" "Docker Socket Rootless Test" \
+    "Rootless Privileged Port Policy" "Rootless Container HTTPS Egress" "Machine Stability After Start"; do
+    assert_contains "$VMAAAA_OUTPUT" "== $section ==" "default run includes the $section section"
+  done
+
+  # Checks that other tests call directly must still be part of a real run.
+  local run_main_body="" check=""
+  run_main_body="$(sed -n '/^run_main()/,/^}/p' "$SCRIPT_UNDER_TEST")"
+  for check in check_machine_log_health check_docker_socket_rootless check_rootless_privileged_port_policy \
+    check_podman_machine_running_state check_local_client_versions check_vm_registry_ips \
+    check_vm_dns_and_registry check_podman_socket_path_length check_machine_disk; do
+    assert_contains "$run_main_body" "$check" "run_main calls $check"
+  done
+}
+
 if (( $# == 0 )); then
+  # The full run is the slowest scenario, so it starts first.
+  scenario_start run_fixture_vm_aaaa healthy
   for mode in partition filesystem partitionfix filesystemfix partitiondeclined; do
     scenario_start run_fixture_var "$mode"
   done
@@ -1085,7 +1136,6 @@ if (( $# == 0 )); then
   scenario_start run_fixture7_fix_force hung
   scenario_start run_fixture7_fix_force longtmp
   scenario_start run_fixture8_fix_force_lowmem
-  scenario_start run_fixture_vm_aaaa healthy
   scenario_start run_fixture_vm_aaaa broken
   scenario_start run_fixture_vm_aaaa longsock
   scenario_start run_fixture_vm_aaaa smalldisk
