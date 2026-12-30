@@ -8,18 +8,6 @@ DOTFILES_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck disable=SC1091
 source "$DOTFILES_ROOT/bin/lib/bash_test.sh"
 
-assert_branch_exists() {
-  local status=0
-  git -C "$REPO" rev-parse --verify --quiet "refs/heads/$1" >/dev/null || status=$?
-  assert_status 0 "$status" "$2"
-}
-
-assert_branch_missing() {
-  local status=0
-  git -C "$REPO" rev-parse --verify --quiet "refs/heads/$1" >/dev/null || status=$?
-  assert_not_status 0 "$status" "$2"
-}
-
 TEST_TMP_DIR="$(mktemp -d)"
 cleanup_test_tmp() {
   rm -rf "$TEST_TMP_DIR"
@@ -27,7 +15,10 @@ cleanup_test_tmp() {
 trap 'cleanup_test_tmp' EXIT
 
 SCRIPT="$(cd "$(dirname "$0")" && pwd)/git-prunable"
+# One shared fixture: the script runs against it with every repo-changing git command
+# mocked, so no test can alter it and nothing has to be rebuilt or copied.
 REPO="$TEST_TMP_DIR/repo"
+export GIT_CALLS="$TEST_TMP_DIR/git-calls" GIT_LOG_DIR="$TEST_TMP_DIR"
 
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
@@ -59,7 +50,7 @@ squash_merged() {
 }
 
 build_repo() {
-  git init -q -b main "$REPO"
+  git init -q --template= -b main "$REPO"
   commit_file "$REPO" base
 
   # plain merge
@@ -95,11 +86,49 @@ build_repo() {
   # detached worktree
   g worktree add -q --detach "$TEST_TMP_DIR/wt_detached"
 
+  # unmerged work whose upstream is gone
+  g checkout -q -b gonework
+  commit_file "$REPO" gonework-1
+  g checkout -q main
+  g config remote.origin.url "$TEST_TMP_DIR/nonexistent"
+  g config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
+  g config branch.gonework.remote origin
+  g config branch.gonework.merge refs/heads/gonework
+
+  # origin/HEAD points at origin/master, which does not exist
+  g symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/master
+
   # freshly created branch pointing at main (created last so main has not moved past it)
   g branch newbranch
+
+  g gc -q # pack loose objects: fewer files
 }
 
-run() { (cd "$REPO" && "$SCRIPT" --base main "$@" 2>&1); }
+# exported into the script under test; everything not listed reaches real git
+mock_git() {
+  case "$*" in
+    "fetch "* | "worktree prune" | "worktree remove "* | "branch -D "*) echo "$*" >> "$GIT_CALLS" ;;
+    *--git-common-dir) echo "$GIT_LOG_DIR" ;; # keeps prunable.log out of the fixture
+    *) command git "$@" ;;
+  esac
+}
+
+# run_script ARGS... : run git-prunable with the mock, recording calls from scratch
+run_script() {
+  : > "$GIT_CALLS"
+  (
+    cd "$REPO" || exit
+    eval "git() $(declare -f mock_git | tail -n +2)"
+    export -f git
+    "$SCRIPT" "$@" 2>&1
+  )
+}
+
+run() { run_script --base main "$@"; }
+
+calls() { cat "$GIT_CALLS"; }
+
+repo_state() { g for-each-ref; g worktree list --porcelain; }
 
 test_dry_run() {
   local out
@@ -115,7 +144,9 @@ test_dry_run() {
   assert_contains "$out" "WOULD wt_stale" "dry run: stale worktree metadata pruned, branch listed"
   assert_contains "$out" "NOTE  detached worktree" "dry run: detached worktree reported"
   assert_not_contains "$out" "WOULD main" "dry run: base branch itself not mentioned"
-  assert_branch_exists squashed "dry run: nothing deleted"
+  assert_not_contains "$(calls)" "branch -D" "dry run: no branch deletion"
+  assert_not_contains "$(calls)" "worktree remove" "dry run: no worktree removal"
+  assert_contains "$(calls)" "worktree prune" "dry run: stale metadata prune requested"
 }
 
 make_fzf_stub() {
@@ -131,86 +162,68 @@ EOS
 
 test_interactive() {
   local out status=0
-  (cd "$REPO" && GIT_PRUNABLE_FZF=nonexistent-fzf "$SCRIPT" --base main -i > /dev/null 2>&1) || status=$?
+  GIT_PRUNABLE_FZF=nonexistent-fzf run -i > /dev/null || status=$?
   assert_not_status 0 "$status" "interactive without fzf fails"
-  assert_branch_exists squashed "interactive without fzf: nothing deleted"
+  assert_eq "" "$(calls)" "interactive without fzf: nothing changed"
 
   make_fzf_stub
-  out=$(cd "$REPO" && GIT_PRUNABLE_FZF="$FZF_STUB" FZF_STUB_PICK='' "$SCRIPT" --base main -i 2>&1)
+  out=$(GIT_PRUNABLE_FZF="$FZF_STUB" FZF_STUB_PICK='' run -i)
   assert_contains "$out" "nothing selected" "interactive: empty selection reported"
-  assert_branch_exists squashed "interactive: empty selection deletes nothing"
+  assert_not_contains "$(calls)" "branch -D" "interactive: empty selection deletes nothing"
 
-  out=$(cd "$REPO" && GIT_PRUNABLE_FZF="$FZF_STUB" FZF_STUB_PICK='squashed|wt_clean' "$SCRIPT" --base main -i 2>&1)
-  assert_contains "$out" "DEL   squashed" "interactive: selected branch deleted"
-  assert_branch_missing squashed "interactive: squashed gone"
-  assert_branch_missing wt_clean "interactive: multi-select deletes second branch and its worktree"
-  assert_branch_exists merged "interactive: unselected branch kept"
+  out=$(GIT_PRUNABLE_FZF="$FZF_STUB" FZF_STUB_PICK='squashed|wt_clean' run -i)
+  assert_contains "$out" "DEL   squashed" "interactive: selected branch reported"
+  assert_contains "$(calls)" "branch -D squashed" "interactive: squashed deleted"
+  assert_contains "$(calls)" "branch -D wt_clean" "interactive: multi-select deletes second branch"
+  assert_not_contains "$(calls)" "branch -D merged" "interactive: unselected branch kept"
 }
 
 test_apply() {
-  local out
+  local out made br
   out=$(run --yes)
+  made=$(calls)
   assert_contains "$out" "DEL   merged" "apply: deletion reported"
-  assert_branch_missing merged "apply: merged branch deleted"
-  assert_branch_missing squashed "apply: squash-merged branch deleted"
-  assert_branch_missing rebased "apply: squash-merged branch deleted"
-  assert_branch_missing wt_clean "apply: clean worktree branch deleted"
-  assert_branch_missing wt_stale "apply: stale worktree branch deleted"
-  assert_branch_exists unmerged "apply: unmerged branch kept"
-  assert_branch_exists newbranch "apply: new branch at base kept"
-  assert_branch_exists wt_dirty "apply: dirty worktree branch kept"
-  assert_branch_exists wt_locked "apply: locked worktree branch kept"
-  assert_eq "0" "$([[ -d "$TEST_TMP_DIR/wt_clean" ]] && echo 1 || echo 0)" "apply: clean worktree directory removed"
-  assert_eq "1" "$([[ -f "$TEST_TMP_DIR/wt_dirty/untracked.txt" ]] && echo 1 || echo 0)" "apply: dirty worktree contents untouched"
-  assert_contains "$(cat "$REPO/.git/prunable.log")" " squashed " "apply: recovery log records branch"
+  for br in merged squashed rebased wt_clean wt_stale
+  do
+    assert_contains "$made" "branch -D $br" "apply: $br deleted"
+  done
+  for br in unmerged gonework newbranch wt_dirty wt_locked
+  do
+    assert_not_contains "$made" "branch -D $br" "apply: $br kept"
+  done
+  assert_contains "$made" "worktree remove $(cd "$TEST_TMP_DIR" && pwd -P)/wt_clean" "apply: clean worktree removed"
+  assert_not_contains "$made" "wt_dirty" "apply: dirty worktree untouched"
+  assert_contains "$(cat "$TEST_TMP_DIR/prunable.log")" " squashed " "apply: recovery log records branch"
 }
 
 test_gone_unmerged() {
-  g checkout -q -b gonework
-  commit_file "$REPO" gonework-1
-  g checkout -q main
-  g config remote.origin.url "$TEST_TMP_DIR/nonexistent"
-  g config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
-  g update-ref refs/remotes/origin/gonework HEAD
-  g config branch.gonework.remote origin
-  g config branch.gonework.merge refs/heads/gonework
-  g update-ref -d refs/remotes/origin/gonework
-  local out
-  out=$(run)
-  assert_contains "$out" "KEEP  gonework" "gone but unmerged: flagged KEEP"
+  assert_contains "$(run)" "KEEP  gonework" "gone but unmerged: flagged KEEP"
 }
 
 test_dangling_origin_head() {
-  # origin/HEAD points at origin/master, which does not exist: must fall back to main
-  g symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/master
-  local out
-  out=$(cd "$REPO" && "$SCRIPT" 2>&1)
-  assert_contains "$out" "base: main" "dangling origin/HEAD falls back to main"
-  g symbolic-ref --delete refs/remotes/origin/HEAD
-}
-
-test_fetch_is_opt_in() {
-  git clone -q --bare "$REPO" "$TEST_TMP_DIR/origin.git"
-  g config remote.origin.url "$TEST_TMP_DIR/origin.git"
-  g config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
-  run > /dev/null
-  local status=0
-  g rev-parse --verify --quiet refs/remotes/origin/main > /dev/null || status=$?
-  assert_not_status 0 "$status" "default run does not fetch"
-  run --fetch > /dev/null
-  status=0
-  g rev-parse --verify --quiet refs/remotes/origin/main > /dev/null || status=$?
-  assert_status 0 "$status" "--fetch updates remote refs"
+  assert_contains "$(run_script)" "base: main" "dangling origin/HEAD falls back to main"
 }
 
 test_bad_base() {
   local status=0
-  (cd "$REPO" && "$SCRIPT" --base nope > /dev/null 2>&1) || status=$?
+  run_script --base nope > /dev/null || status=$?
   assert_not_status 0 "$status" "unknown base exits non-zero"
+}
+
+test_fetch_is_opt_in() {
+  run > /dev/null
+  assert_not_contains "$(calls)" "fetch" "default run does not fetch"
+  run --fetch > /dev/null
+  assert_contains "$(calls)" "fetch -q --prune" "--fetch fetches and prunes"
+}
+
+test_fixture_untouched() {
+  assert_eq "$FIXTURE_STATE" "$(repo_state)" "fixture unchanged after all runs"
 }
 
 main() {
   build_repo
+  FIXTURE_STATE=$(repo_state)
   run_tests \
     test_dry_run \
     test_interactive \
@@ -219,6 +232,7 @@ main() {
     test_dangling_origin_head \
     test_bad_base \
     test_fetch_is_opt_in \
+    test_fixture_untouched \
     "$@"
 }
 
