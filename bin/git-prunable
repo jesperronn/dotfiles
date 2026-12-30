@@ -16,7 +16,7 @@
 set -euo pipefail
 
 BASE=""
-DO_FETCH=1
+DO_FETCH=0
 APPLY=0
 INTERACTIVE=0
 FZF_CMD="${GIT_PRUNABLE_FZF:-fzf}"
@@ -27,7 +27,7 @@ usage() {
 Usage: git prunable [options]
 Options:
   --base REF     Base to compare against (default: origin/HEAD, else main/master)
-  --no-fetch     Do not run 'git fetch --prune' first
+  --fetch        Run 'git fetch --prune' first (default: use local refs)
   -y, --yes      Delete prunable branches (and their clean worktrees); default is dry run
   -i, --interactive
                  Pick branches to delete with fzf (multi-select: Tab); requires fzf
@@ -49,7 +49,7 @@ parse_args() {
         BASE="$2"
         shift
         ;;
-      --no-fetch) DO_FETCH=0 ;;
+      --fetch) DO_FETCH=1 ;;
       -y | --yes) APPLY=1 ;;
       -i | --interactive) INTERACTIVE=1 ;;
       -h | --help)

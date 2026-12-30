@@ -99,7 +99,7 @@ build_repo() {
   g branch newbranch
 }
 
-run() { (cd "$REPO" && "$SCRIPT" --no-fetch --base main "$@" 2>&1); }
+run() { (cd "$REPO" && "$SCRIPT" --base main "$@" 2>&1); }
 
 test_dry_run() {
   local out
@@ -131,16 +131,16 @@ EOS
 
 test_interactive() {
   local out status=0
-  (cd "$REPO" && GIT_PRUNABLE_FZF=nonexistent-fzf "$SCRIPT" --no-fetch --base main -i > /dev/null 2>&1) || status=$?
+  (cd "$REPO" && GIT_PRUNABLE_FZF=nonexistent-fzf "$SCRIPT" --base main -i > /dev/null 2>&1) || status=$?
   assert_not_status 0 "$status" "interactive without fzf fails"
   assert_branch_exists squashed "interactive without fzf: nothing deleted"
 
   make_fzf_stub
-  out=$(cd "$REPO" && GIT_PRUNABLE_FZF="$FZF_STUB" FZF_STUB_PICK='' "$SCRIPT" --no-fetch --base main -i 2>&1)
+  out=$(cd "$REPO" && GIT_PRUNABLE_FZF="$FZF_STUB" FZF_STUB_PICK='' "$SCRIPT" --base main -i 2>&1)
   assert_contains "$out" "nothing selected" "interactive: empty selection reported"
   assert_branch_exists squashed "interactive: empty selection deletes nothing"
 
-  out=$(cd "$REPO" && GIT_PRUNABLE_FZF="$FZF_STUB" FZF_STUB_PICK='squashed|wt_clean' "$SCRIPT" --no-fetch --base main -i 2>&1)
+  out=$(cd "$REPO" && GIT_PRUNABLE_FZF="$FZF_STUB" FZF_STUB_PICK='squashed|wt_clean' "$SCRIPT" --base main -i 2>&1)
   assert_contains "$out" "DEL   squashed" "interactive: selected branch deleted"
   assert_branch_missing squashed "interactive: squashed gone"
   assert_branch_missing wt_clean "interactive: multi-select deletes second branch and its worktree"
@@ -184,14 +184,28 @@ test_dangling_origin_head() {
   # origin/HEAD points at origin/master, which does not exist: must fall back to main
   g symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/master
   local out
-  out=$(cd "$REPO" && "$SCRIPT" --no-fetch 2>&1)
+  out=$(cd "$REPO" && "$SCRIPT" 2>&1)
   assert_contains "$out" "base: main" "dangling origin/HEAD falls back to main"
   g symbolic-ref --delete refs/remotes/origin/HEAD
 }
 
+test_fetch_is_opt_in() {
+  git clone -q --bare "$REPO" "$TEST_TMP_DIR/origin.git"
+  g config remote.origin.url "$TEST_TMP_DIR/origin.git"
+  g config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
+  run > /dev/null
+  local status=0
+  g rev-parse --verify --quiet refs/remotes/origin/main > /dev/null || status=$?
+  assert_not_status 0 "$status" "default run does not fetch"
+  run --fetch > /dev/null
+  status=0
+  g rev-parse --verify --quiet refs/remotes/origin/main > /dev/null || status=$?
+  assert_status 0 "$status" "--fetch updates remote refs"
+}
+
 test_bad_base() {
   local status=0
-  (cd "$REPO" && "$SCRIPT" --no-fetch --base nope > /dev/null 2>&1) || status=$?
+  (cd "$REPO" && "$SCRIPT" --base nope > /dev/null 2>&1) || status=$?
   assert_not_status 0 "$status" "unknown base exits non-zero"
 }
 
@@ -204,6 +218,7 @@ main() {
     test_gone_unmerged \
     test_dangling_origin_head \
     test_bad_base \
+    test_fetch_is_opt_in \
     "$@"
 }
 
