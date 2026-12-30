@@ -7,16 +7,28 @@ SCRIPT_UNDER_TEST="$DOTFILES_ROOT/bin/agent_insights"
 
 source "$DOTFILES_ROOT/bin/lib/bash_test.sh"
 
-TEST_TMP="$(mktemp -d)"
+TEST_BASE="$(mktemp -d)"
 cleanup_test_tmp() {
-  rm -rf "$TEST_TMP"
+  rm -rf "$TEST_BASE"
 }
 trap 'cleanup_test_tmp' EXIT
 
-ROOT="$TEST_TMP/sessions"
-STUB="$TEST_TMP/stub_llm"
-CALLS="$TEST_TMP/calls.log"
-MARKER="$TEST_TMP/llm_called"
+# Cache bytecode in the temp dir: without it (PYTHONDONTWRITEBYTECODE, or a stdlib shipped
+# without .pyc files) every CLI run recompiles its imports and takes twice as long.
+unset PYTHONDONTWRITEBYTECODE
+export PYTHONPYCACHEPREFIX="$TEST_BASE/pycache"
+
+# Points every fixture and scratch path at one directory, so tests can run side by side.
+use_test_dir() {
+  TEST_TMP="$1"
+  ROOT="$TEST_TMP/sessions"
+  STUB="$TEST_TMP/stub_llm"
+  CALLS="$TEST_TMP/calls.log"
+  MARKER="$TEST_TMP/llm_called"
+  # Exercise path redaction even on hosts with a short temporary directory.
+  HOME_DIR="$TEST_TMP/home-0123456789abcdef0123456789abcdef"
+  export MARKER CALLS
+}
 
 # Writes one omp session: dir-name, id, cwd, date, prompt.
 write_session() {
@@ -88,7 +100,7 @@ HORIZON='"horizon":[{"title":"Overnight refactor","what":"HORIZON-WHAT","prompt"
 SUGGESTIONS='"suggestions":[{"target":"AGENTS.md","title":"Run tests <script>alert(3)</script>","why":"why-agents","evidence":"EVID-agents 3 aborted turns","snippet":"- Always run <script>alert(2)</script> tests","lang":"markdown","confidence":"high","scope":"general"},{"target":"AGENTS.md","title":"Use edit tool carefully","why":"why-harness","evidence":"e","snippet":"- SNIP-HARNESS-RULE","lang":"markdown","confidence":"medium","scope":"harness"},{"target":"AGENTS.md","title":"Repo layout","why":"why-project","evidence":"e","snippet":"- SNIP-PROJECT-RULE","lang":"markdown","confidence":"medium","scope":"project","project":"/work/alpha"},{"target":"omlx model settings","title":"Raise max output tokens","why":"why-omlx verify against the tool docs","evidence":"stopReason length x4","snippet":"","lang":"","confidence":"medium"},{"target":"omp config (~/.omp/agent/config.yml)","title":"Lower thinking","why":"why-omp","evidence":"thinking high","snippet":"thinkingLevel: low","lang":"yaml","confidence":"bogus"},{"target":"pasta","title":"Odd target","why":"w","evidence":"e","snippet":"SNIP-ODD","lang":"text","confidence":"low"}]'
 REDUCE_JSON="{$GLANCE,$SECTIONS,$HORIZON,$SUGGESTIONS}"
 MIN_JSON="{$SECTIONS}"
-export REDUCE_JSON MARKER CALLS
+export REDUCE_JSON
 
 # Runs analyze with the stub; sets OUT, ERR (files) and STATUS. Fresh call log per run; HOME is a temp dir.
 run_analyze() {
@@ -206,18 +218,16 @@ test_html_default_path_charts_and_suggestions() {
   assert_contains "$page" 'class="cmd-checkbox"' "done checkboxes"
   assert_eq "5" "$(grep -o 'data-copy="snip-' <<<"$page" | wc -l | tr -d ' ')" "copy button only for suggestions with a snippet (5)"
   assert_contains "$page" 'data-copy="hz-1"' "horizon starter prompt has copy button"
-  local a b c d e f
-  a="${page%%data-target=\"General rules\"*}"; b="${page%%data-target=\"omp-specific rules\"*}"
-  c="${page%%data-target=\"Project rules (alpha)\"*}"; d="${page%%data-target=\"omp config*}"
-  e="${page%%data-target=\"omlx model settings\"*}"; f="${page%%data-target=\"Other\"*}"
   assert_contains "$page" 'data-target="General rules"' "general group"
   assert_contains "$page" 'data-target="omp-specific rules"' "harness group"
   assert_contains "$page" 'data-target="Project rules (alpha)"' "project group"
   assert_contains "$page" 'data-target="omlx model settings"' "omlx group"
   assert_contains "$page" 'data-target="Other"' "unknown target mapped to Other"
-  local ordered=no
-  if ((${#a} < ${#b} && ${#b} < ${#c} && ${#c} < ${#d} && ${#d} < ${#e} && ${#e} < ${#f})); then ordered=yes; fi
-  assert_eq "yes" "$ordered" "groups: General, Harness, Project, then other targets in table order"
+  # First occurrence of each group, in page order. (Bash ${page%%...} is very slow on a page this size.)
+  local order
+  order="$(grep -oE 'data-target="(General rules"|omp-specific rules"|Project rules \(alpha\)"|omp config|omlx model settings"|Other")' <<<"$page" | awk '!seen[$0]++')"
+  assert_eq $'data-target="General rules"\ndata-target="omp-specific rules"\ndata-target="Project rules (alpha)"\ndata-target="omp config\ndata-target="omlx model settings"\ndata-target="Other"' \
+    "$order" "groups: General, Harness, Project, then other targets in table order"
   assert_contains "$page" '<span class="badge low">low</span><span class="badge scope-harness">harness</span></div><div class="cmd-why">w</div>' "bogus confidence falls back to low (Other item)"
 
   run_analyze ok --out -
@@ -506,8 +516,12 @@ PY
   done
 }
 
-# Exercise path redaction even on hosts with a short temporary directory.
-HOME_DIR="$TEST_TMP/home-0123456789abcdef0123456789abcdef"
-build_fixture
-build_home
-run_tests "$@"
+setup_each_test() {
+  use_test_dir "$TEST_BASE/$1"
+  mkdir -p "$TEST_TMP"
+  build_fixture
+  build_home
+}
+
+# Nearly all the time goes into starting the CLI, so run the tests concurrently.
+run_tests_parallel "$@"

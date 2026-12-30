@@ -10,7 +10,7 @@ trap 'cleanup_test_tmp' EXIT
 test_config_contract() {
   node --input-type=module - "$ROOT/bin/apicall" "$TEST_TMP_DIR" <<'JS'
 import assert from 'node:assert/strict';
-import {spawnSync} from 'node:child_process';
+import {spawn, spawnSync} from 'node:child_process';
 import {readFileSync, writeFileSync, statSync} from 'node:fs';
 import {join} from 'node:path';
 const [bin,tmp]=process.argv.slice(2);
@@ -47,7 +47,12 @@ assert.equal(JSON.parse(r.stdout).headers['x-label'],'override');
 assert.equal(Object.keys(JSON.parse(r.stdout).headers).length,1);
 assert.match(run('environments','missing').stderr,/demo/);
 const valid=readFileSync(config,'utf8');
-for(const [bad,pattern] of [
+const validate=file=>new Promise((resolve,reject)=>{
+ const child=spawn(process.execPath,[bin,'validate'],{env:{...process.env,APICALL_CONFIG:file},stdio:['ignore','ignore','pipe']});
+ let stderr=''; child.stderr.on('data',x=>stderr+=x);
+ child.on('error',reject); child.on('close',status=>resolve({status,stderr}));
+});
+await Promise.all([
  ['unknown = "bad"\n'+valid,/unknown/i],
  [valid.replace('version = 1','version = 2'),/version/],
  [valid.replace('api_path = "/api"','api_path = ["/api"]'),/Unsupported/],
@@ -55,22 +60,24 @@ for(const [bad,pattern] of [
  [valid.replace('{ENV}','{unknown}'),/placeholder/],
  [valid.replace('https://{env}.example.test','https://example.test/path'),/origin/],
  [valid.replace('env = "DEMO_{ENV}_USER"','env = "A"\nenv = "B"'),/duplicate/i]
-]) { writeFileSync(config,bad); r=run('validate'); assert.equal(r.status,1,bad); assert.match(r.stderr,pattern); }
-writeFileSync(config,valid);
+].map(async([bad,pattern],i)=>{
+ const file=join(tmp,`bad-${i}.toml`); writeFileSync(file,bad);
+ const result=await validate(file); assert.equal(result.status,1,bad); assert.match(result.stderr,pattern);
+}));
 JS
   test_pass "setup, TOML parsing, discovery and validation contract"
 }
 test_request_contract() {
   node --input-type=module - "$ROOT/bin/apicall" "$TEST_TMP_DIR" <<'JS'
 import assert from 'node:assert/strict';
-import {spawnSync} from 'node:child_process';
+import {spawn} from 'node:child_process';
 import {writeFileSync, mkdirSync, readFileSync, existsSync} from 'node:fs';
 import {join} from 'node:path';
 const [bin,tmp]=process.argv.slice(2), config=join(tmp,'requests.toml'), mock=join(tmp,'mock');
 mkdirSync(mock,{recursive:true});
-writeFileSync(join(mock,'op'),`#!/usr/bin/env node
-require('node:fs').appendFileSync(process.env.OP_LOG,JSON.stringify(process.argv.slice(2))+'\\n');
-process.stdout.write(process.argv[4].endsWith('/username')?'op-user':'op-token');
+writeFileSync(join(mock,'op'),`#!/bin/sh
+echo "$*" >>"$OP_LOG"
+case "$3" in */username) printf op-user ;; *) printf op-token ;; esac
 `,{mode:0o700});
 writeFileSync(join(mock,'curl'),`#!/usr/bin/env node
 const fs=require('node:fs'), args=process.argv.slice(2), i=args.indexOf('--config');
@@ -79,7 +86,11 @@ process.stdout.write('response-body'); process.exit(Number(process.env.CURL_STAT
 `,{mode:0o700});
 const log=join(tmp,'curl.json'), opLog=join(tmp,'op.log');
 const env={...process.env,PATH:mock+':'+process.env.PATH,APICALL_CONFIG:config,CURL_LOG:log,OP_LOG:opLog,DEMO_PROD_USER:'env-user',DEMO_PROD_PASS:'env-pass',DEMO_PROD_TOKEN:'env-token'};
-const run=(args,extra={})=>spawnSync(process.execPath,[bin,...args],{encoding:'utf8',env:{...env,...extra}});
+const run=(args,extra={})=>new Promise((resolve,reject)=>{
+ const child=spawn(process.execPath,[bin,...args],{env:{...env,...extra},stdio:['ignore','pipe','pipe']});
+ let stdout='',stderr=''; child.stdout.setEncoding('utf8').on('data',x=>stdout+=x); child.stderr.setEncoding('utf8').on('data',x=>stderr+=x);
+ child.on('error',reject); child.on('close',status=>resolve({status,stdout,stderr}));
+});
 const fixture=(type='basic',policy='env')=>`version = 1
 [services.demo]
 api_path = "/api/"
@@ -101,39 +112,48 @@ op = "op://Test/demo-{env}/token"`}
 origin = "https://{env}.example.test"
 `;
 writeFileSync(config,fixture());
-let r=run(['preview','demo','prod','/jobs/?x=1&y=2','--','-k','--connect-timeout','5']);
+let [r,empty,emptyAgain]=await Promise.all([
+ run(['preview','demo','prod','/jobs/?x=1&y=2','--','-k','--connect-timeout','5']),
+ run(['preview','demo','prod','']),
+ run(['preview','demo','prod','']),
+]);
 assert.equal(r.status,0,r.stderr); assert.match(r.stdout,/https:\/\/prod.example.test\/api\/jobs\/\?x=1&y=2/);
-assert.equal(run(['preview','demo','prod','']).status,0);
-assert.equal(JSON.parse(run(['preview','demo','prod','']).stdout).url,'https://prod.example.test/api/');
+assert.equal(empty.status,0);
+assert.equal(JSON.parse(emptyAgain.stdout).url,'https://prod.example.test/api/');
 assert.doesNotMatch(r.stdout,/env-pass|env-user/); assert.equal(existsSync(log),false); assert.equal(existsSync(opLog),false);
-r=run(['call','demo','prod','jobs/','--','-k','--connect-timeout=5','-XPOST','-H','X-Test: a b','--data','value with spaces']);
+r=await run(['call','demo','prod','jobs/','--','-k','--connect-timeout=5','-XPOST','-H','X-Test: a b','--data','value with spaces']);
 assert.equal(r.status,0,r.stderr); assert.equal(r.stdout,'response-body');
 let recorded=JSON.parse(readFileSync(log)); assert.equal(recorded.args[0],'--disable'); assert.ok(recorded.args.includes('--globoff')); 
 assert.ok(recorded.args.includes('X-Test: a b')); assert.ok(recorded.args.includes('value with spaces'));
 assert.equal(recorded.mode,0o600); assert.match(recorded.auth,/env-user:env-pass/); assert.ok(!recorded.args.join(' ').includes('env-pass'));
 assert.equal(existsSync(recorded.args[recorded.args.indexOf('--config')+1]),false);
-r=run(['call','demo','prod','jobs'],{DEMO_PROD_PASS:''}); assert.equal(r.status,1); assert.match(r.stderr,/DEMO_PROD_PASS/); assert.equal(existsSync(opLog),false);
-for (const tail of [['--url=https://evil.test'],['--next'],['-Kx'],['https://evil.test'],['--config','x'],['--unknown'],['-ks'],['--output']]) {
- r=run(['call','demo','prod','jobs','--',...tail]); assert.equal(r.status,1,tail.join(' '));
-}
-for (const path of ['https://evil.test/a','//evil.test','../a','a/../b','a#fragment']) assert.equal(run(['call','demo','prod',path]).status,1,path);
-r=run(['call','demo','prod','jobs'],{CURL_STATUS:'22'}); assert.equal(r.status,22); assert.equal(r.stdout,'response-body');
-for (const type of ['bearer','header','none']) {
- writeFileSync(config,fixture(type)); r=run(['call','demo','prod','jobs']); assert.equal(r.status,0,r.stderr);
- recorded=JSON.parse(readFileSync(log));
- if(type==='bearer') assert.match(recorded.auth,/Authorization: Bearer env-token/);
- if(type==='header') assert.match(recorded.auth,/X-API-Key: Key env-token/);
- if(type==='none') assert.equal(recorded.auth,'');
-}
+r=await run(['call','demo','prod','jobs'],{DEMO_PROD_PASS:''}); assert.equal(r.status,1); assert.match(r.stderr,/DEMO_PROD_PASS/); assert.equal(existsSync(opLog),false);
+// Rejected before curl starts, so these share the config and run concurrently.
+await Promise.all([
+ ...[['--url=https://evil.test'],['--next'],['-Kx'],['https://evil.test'],['--config','x'],['--unknown'],['-ks'],['--output']].map(async tail=>
+  assert.equal((await run(['call','demo','prod','jobs','--',...tail])).status,1,tail.join(' '))),
+ ...['https://evil.test/a','//evil.test','../a','a/../b','a#fragment'].map(async path=>
+  assert.equal((await run(['call','demo','prod',path])).status,1,path)),
+]);
+r=await run(['call','demo','prod','jobs'],{CURL_STATUS:'22'}); assert.equal(r.status,22); assert.equal(r.stdout,'response-body');
+await Promise.all(['bearer','header','none'].map(async type=>{
+ const typeConfig=join(tmp,`requests-${type}.toml`), typeLog=join(tmp,`curl-${type}.json`);
+ writeFileSync(typeConfig,fixture(type));
+ const result=await run(['call','demo','prod','jobs'],{APICALL_CONFIG:typeConfig,CURL_LOG:typeLog}); assert.equal(result.status,0,result.stderr);
+ const {auth}=JSON.parse(readFileSync(typeLog));
+ if(type==='bearer') assert.match(auth,/Authorization: Bearer env-token/);
+ if(type==='header') assert.match(auth,/X-API-Key: Key env-token/);
+ if(type==='none') assert.equal(auth,'');
+}));
 writeFileSync(config,fixture('basic','env-or-op'));
-r=run(['call','demo','prod','jobs'],{DEMO_PROD_PASS:''}); assert.equal(r.status,0,r.stderr);
+r=await run(['call','demo','prod','jobs'],{DEMO_PROD_PASS:''}); assert.equal(r.status,0,r.stderr);
 recorded=JSON.parse(readFileSync(log)); assert.match(recorded.auth,/op-user:op-token/); assert.doesNotMatch(recorded.auth,/env-user/);
 assert.equal(readFileSync(opLog,'utf8').trim().split('\n').length,2);
-writeFileSync(config,fixture('basic','op')); assert.equal(run(['call','demo','prod','jobs']).status,0);
-writeFileSync(join(mock,'op'),'#!/usr/bin/env node\nprocess.stderr.write("secret-error");process.exit(1);');
-r=run(['call','demo','prod','jobs']); assert.equal(r.status,1); assert.doesNotMatch(r.stderr,/secret-error/);
+writeFileSync(config,fixture('basic','op')); assert.equal((await run(['call','demo','prod','jobs'])).status,0);
+writeFileSync(join(mock,'op'),'#!/bin/sh\nprintf secret-error >&2; exit 1\n');
+r=await run(['call','demo','prod','jobs']); assert.equal(r.status,1); assert.doesNotMatch(r.stderr,/secret-error/);
 writeFileSync(config,fixture());
-r=run(['call','demo','prod','jobs'],{DEMO_PROD_PASS:'bad\nvalue'}); assert.equal(r.status,1); assert.doesNotMatch(r.stderr,/bad/);
+r=await run(['call','demo','prod','jobs'],{DEMO_PROD_PASS:'bad\nvalue'}); assert.equal(r.status,1); assert.doesNotMatch(r.stderr,/bad/);
 
 JS
   test_pass "request construction, passthrough, redaction and credential policies"
@@ -220,4 +240,4 @@ try {
 JS
   test_pass "catchable termination removes private authentication config"
 }
-run_tests "$@"
+run_tests_parallel "$@"

@@ -59,16 +59,25 @@ test_wrapper_reviews_git_baseline() {
   assert_contains "$(cat "$repo/tmp/screenshot-review/index.html")" "<p>v0" "git-ref mode still labels headings with git describe"
 }
 
-make_png() {
-  # make_png <path> <width> <height> <rgb-hex> -- solid-colour PNG via the bundled encoder
-  node -e '
-    const { PNG } = require(process.argv[1]);
-    const [file, w, h, hex] = process.argv.slice(2);
+# Solid-colour fixtures, encoded once: one node start instead of one per test.
+FIXTURES="$TEST_TMP_DIR/fixtures"
+mkdir -p "$FIXTURES"
+# shellcheck disable=SC2016 # JavaScript, not shell expansions
+node -e '
+  const { PNG } = require(process.argv[1]);
+  for (const name of process.argv.slice(3)) {
+    const [w, h, hex] = name.split(/[x-]/);
     const png = new PNG({ width: +w, height: +h });
     const rgb = [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16));
     for (let i = 0; i < png.data.length; i += 4) png.data.set([...rgb, 255], i);
-    require("node:fs").writeFileSync(file, PNG.sync.write(png));
-  ' "$ROOT/bin/lib/pixelpilot/png.js" "$@"
+    require("node:fs").writeFileSync(`${process.argv[2]}/${name}.png`, PNG.sync.write(png));
+  }
+' "$ROOT/bin/lib/pixelpilot/png.js" "$FIXTURES" \
+  1x1-ffffff 20x40-ffffff 20x60-000000 20x80-ff0000 39x146-ffffff 39x140-000000
+
+make_png() {
+  # make_png <path> <width> <height> <rgb-hex> -- copy a prebuilt fixture
+  cp "$FIXTURES/$2x$3-$4.png" "$1"
 }
 
 setup_folder_pair() {
@@ -220,6 +229,7 @@ test_help_is_colorized_on_demand() {
   local output=""
   local status=0
   local esc=$'\033'
+  unset NO_COLOR FORCE_COLOR # the caller's colour settings must not decide this test
 
   capture_command output status "$PIXELPILOT_BIN" --help
   assert_not_contains "$output" "${esc}[" "help has no color codes when piped"
@@ -314,21 +324,5 @@ test_empty_capture_dir_falls_back_to_path() {
   assert_contains "$output" "20x80" "a capture dir with PNGs still wins over --path"
 }
 
-test_help_prints_usage
-test_empty_capture_dir_falls_back_to_path
-test_fails_when_a_side_has_no_screenshots
-test_slim_images_are_not_upscaled
-test_zoom_levels_include_zoom_out
-test_help_is_colorized_on_demand
-test_unknown_option_fails
-test_wrapper_reviews_git_baseline
-test_folder_mode_needs_no_git_tags
-test_labels_appear_in_html
-test_report_prints_table_and_fail_above
-test_new_flags_dir_to_dir_and_labels
-test_path_is_shared_between_ref_and_disk
-test_from_path_and_to_dir_override_individually
-test_ref_and_dir_on_same_side_conflict
-test_help_lists_new_flags
-
-run_tests "$@"
+# Every test has its own repo dir, so they can run side by side.
+run_tests_parallel "$@"

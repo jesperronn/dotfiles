@@ -15,7 +15,8 @@ BIN="$SCRIPT_DIR/bin/saml-decode"
 # Generate everything at test time with python3. Only decrypting needs the
 # third-party 'cryptography' package; that test is skipped without it.
 FIXTURES="$(mktemp -d)"
-trap 'rm -rf "$FIXTURES"' EXIT
+cleanup_test_tmp() { rm -rf "$FIXTURES"; }
+trap 'cleanup_test_tmp' EXIT
 KEY="$SCRIPT_DIR/bin/tests/saml-decode-test-key.pem"
 
 python3 - "$FIXTURES" "$KEY" <<'PY'
@@ -99,12 +100,39 @@ enc_doc = ('<saml2p:Response xmlns:saml2p="urn:oasis:names:tc:SAML:2.0:protocol"
 enc_b64 = base64.b64encode(zlib.compress(enc_doc.encode())).decode()
 open(os.path.join(d, 'enc_url.txt'), 'w').write(
     'https://idp.example/saml?SAMLResponse=' + urllib.parse.quote(enc_b64) + '&RelayState=r1')
+
+# AuthnRequest with extra attributes and a Signature, for the colour test
+xml = ('<saml2p:AuthnRequest xmlns:saml2p="urn:oasis:names:tc:SAML:2.0:protocol" '
+       'xmlns:saml2="urn:oasis:names:tc:SAML:2.0:assertion" ID="_req1" Version="2.0" '
+       'ProtocolBinding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect" '
+       'InResponseTo="_c1">'
+       '<saml2:Issuer>urn:test-sp</saml2:Issuer>'
+       '<saml2p:Destination>https://idp.example/sso</saml2p:Destination>'
+       '<saml2p:Signature>LS0tQkVHSU5TRFNFRA==</saml2p:Signature>'
+       '</saml2p:AuthnRequest>')
+b64 = base64.b64encode(zlib.compress(xml.encode())).decode()
+open(os.path.join(d, 'color.txt'), 'w').write("https://idp.example/saml?SAMLRequest=" + urllib.parse.quote(b64) + "&RelayState=abc-123")
+
+# same without the Signature or RelayState, for the one-per-line test
+xml = ('<saml2p:AuthnRequest xmlns:saml2p="urn:oasis:names:tc:SAML:2.0:protocol" '
+       'xmlns:saml2="urn:oasis:names:tc:SAML:2.0:assertion" ID="_req1" Version="2.0" '
+       'ProtocolBinding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect" '
+       'InResponseTo="_c1">'
+       '<saml2:Issuer>urn:test-sp</saml2:Issuer>'
+       '</saml2p:AuthnRequest>')
+b64 = base64.b64encode(zlib.compress(xml.encode())).decode()
+open(os.path.join(d, 'attrs.txt'), 'w').write("https://idp.example/saml?SAMLRequest=" + urllib.parse.quote(b64))
 PY
 
-REDIRECT="$(cat "$FIXTURES/redirect.txt")"
-BARE="$(cat "$FIXTURES/bare.txt")"
-POST="$(cat "$FIXTURES/post.txt")"
-ENC_URL="$(cat "$FIXTURES/enc_url.txt")"
+REDIRECT="$(<"$FIXTURES/redirect.txt")"
+BARE="$(<"$FIXTURES/bare.txt")"
+POST="$(<"$FIXTURES/post.txt")"
+ENC_URL="$(<"$FIXTURES/enc_url.txt")"
+COLOR_URL="$(<"$FIXTURES/color.txt")"
+ATTRS_URL="$(<"$FIXTURES/attrs.txt")"
+
+# Keep saml-decode away from the developer's key stores under ~/.config.
+export HOME="$FIXTURES/home"
 
 # ── Tests ─────────────────────────────────────────────────────────────────────
 
@@ -146,23 +174,7 @@ test_xml_flag() {
 test_color_output() {
   # Representative AuthnRequest exercising dim/bold styling rules. Generate a
   # redirect URL inline (URL-encoded) and pass it directly as argv.
-  local url
-  url="$(
-    python3 - <<'PY'
-import base64, zlib, urllib.parse
-xml = ('<saml2p:AuthnRequest xmlns:saml2p="urn:oasis:names:tc:SAML:2.0:protocol" '
-       'xmlns:saml2="urn:oasis:names:tc:SAML:2.0:assertion" ID="_req1" Version="2.0" '
-       'ProtocolBinding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect" '
-       'InResponseTo="_c1">'
-       '<saml2:Issuer>urn:test-sp</saml2:Issuer>'
-       '<saml2p:Destination>https://idp.example/sso</saml2p:Destination>'
-       '<saml2p:Signature>LS0tQkVHSU5TRFNFRA==</saml2p:Signature>'
-       '</saml2p:AuthnRequest>')
-b64 = base64.b64encode(zlib.compress(xml.encode())).decode()
-print("https://idp.example/saml?SAMLRequest=" + urllib.parse.quote(b64) + "&RelayState=abc-123")
-PY
-  )"
-  capture_command out status env SAML_DECODE_COLOR=1 "$BIN" "$url"
+  capture_command out status env SAML_DECODE_COLOR=1 "$BIN" "$COLOR_URL"
   assert_status 0 "$status" "color output exits 0"
   assert_contains "$out" $'\x1b[' "emits ANSI escape codes"
   assert_contains "$out" $'\x1b[1m\x1b[36mAuthnRequest\x1b[0m' "AuthnRequest header bold cyan"
@@ -174,21 +186,7 @@ PY
 test_attributes_one_per_line() {
   # AuthnRequest attributes render one per line, indented beneath the header,
   # not inline as "(ID=..., Version=..., ...)".
-  local url
-  url="$(
-    python3 - <<'PY'
-import base64, zlib, urllib.parse
-xml = ('<saml2p:AuthnRequest xmlns:saml2p="urn:oasis:names:tc:SAML:2.0:protocol" '
-       'xmlns:saml2="urn:oasis:names:tc:SAML:2.0:assertion" ID="_req1" Version="2.0" '
-       'ProtocolBinding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect" '
-       'InResponseTo="_c1">'
-       '<saml2:Issuer>urn:test-sp</saml2:Issuer>'
-       '</saml2p:AuthnRequest>')
-b64 = base64.b64encode(zlib.compress(xml.encode())).decode()
-print("https://idp.example/saml?SAMLRequest=" + urllib.parse.quote(b64))
-PY
-  )"
-  capture_command out status "$BIN" "$url"
+  capture_command out status "$BIN" "$ATTRS_URL"
   assert_status 0 "$status" "attribute expansion exits 0"
   assert_contains "$out" "ID _req1" "ID renders one per line (no colon)"
   assert_contains "$out" "Version 2.0" "Version renders one per line (no colon)"
@@ -233,7 +231,7 @@ class H(http.server.BaseHTTPRequestHandler):
         pass
 
 srv = http.server.HTTPServer(("127.0.0.1", 0), H)
-thread = threading.Thread(target=srv.serve_forever, daemon=True)
+thread = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
 thread.start()
 try:
     result = subprocess.run(
@@ -290,4 +288,4 @@ test_encrypted_with_key() {
   assert_contains "$out" "urn:inner-assertion" "decrypted inner is shown"
 }
 
-run_tests "$@"
+run_tests_parallel "$@"

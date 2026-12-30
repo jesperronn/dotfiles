@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# shellcheck disable=SC1090,SC1091,SC2016
+# shellcheck disable=SC1090,SC1091,SC2016,SC2034,SC2329
 
 set -euo pipefail
 
@@ -11,79 +11,58 @@ AI_TOOLS_FILE="$DOTFILES_ROOT/source/91_ai_tools.sh"
 source "$DOTFILES_ROOT/bin/lib/bash_test.sh"
 source "$VERIFY_OLLAMA_BIN" source
 
-# Global cleanup: remove test temp directories
-cleanup_test_temps() {
-  rm -rf /tmp/test_*_$$ 2>/dev/null || true
-}
-trap cleanup_test_temps EXIT
+TEST_TMP_DIR="$(mktemp -d)"
+cleanup_test_tmp() { rm -rf "$TEST_TMP_DIR"; }
+trap 'cleanup_test_tmp' EXIT
 
-# Run the in-place edit against a fixture once, then reuse the working command
-# in every PlistBuddy stub. Prefer Homebrew GNU sed if present.
-select_sed_cmd() {
-  local probe editor
-  probe="$(mktemp)"
-  editor="$(command -v gsed || command -v sed)"
-  printf 'before\n' >"$probe"
-  if "$editor" -i 's/before/after/' "$probe" 2>/dev/null && [[ "$(<"$probe")" == after ]]; then
-    SED_CMD=("$editor" -i)
-  elif "$editor" -i '' 's/before/after/' "$probe" 2>/dev/null && [[ "$(<"$probe")" == after ]]; then
-    SED_CMD=("$editor" -i '')
-  else
-    rm -f "$probe"
-    printf 'Could not edit a fixture in place with %s\n' "$editor" >&2
+# The host commands are stubbed as shell functions: run_main is sourced, so no
+# test reaches the real uname, pgrep, ps, launchctl or PlistBuddy, and no stub
+# script has to be written and launched.
+setup_each_test() {
+  TEST_DIR="$TEST_TMP_DIR/$1"
+  mkdir "$TEST_DIR"
+  unset OLLAMA_KEEP_ALIVE OLLAMA_CONTEXT_LENGTH
+  OLLAMA_HOMEBREW_PLIST="$TEST_DIR/homebrew.mxcl.ollama.plist"
+  OLLAMA_PLIST_BUDDY=stub_plist_buddy
+  OLLAMA_PROCESS_NAME=ollama
+  TEST_LAUNCHCTL_LOG="$TEST_DIR/launchctl.log"
+
+  uname() { printf 'Darwin\n'; }
+  pgrep() { printf '61055\n'; }
+  ps() {
+    [[ -n "$2" ]] || return 1
+    printf '/opt/homebrew/opt/ollama/bin/ollama serve\n'
+  }
+  launchctl() {
+    [[ "$1" == "setenv" ]] && { printf '%s %s %s\n' "$1" "$2" "$3" >>"$TEST_LAUNCHCTL_LOG"; return 0; }
+    [[ "$1" == "getenv" ]] && return 0
     return 1
-  fi
-  rm -f "$probe"
+  }
+  stub_plist_buddy() { return 1; }
 }
 
-write_editing_plist_stub() {
-  local stub="$1"
-  {
-    printf '#!/usr/bin/env bash\nset -euo pipefail\nSED_CMD=('
-    printf '%q ' "${SED_CMD[@]}"
-    printf ')\n'
-    printf 'p="${@: -1}"\ncase "$2" in\n'
-    printf '  *"Print"*"KEEP_ALIVE"*) grep -q "30m" "$p" && printf "30m\n" || printf "5m\n" ;;\n'
-    printf '  *"Print"*"CONTEXT_LENGTH"*) grep -q "524288" "$p" && printf "524288\n" || printf "131072\n" ;;\n'
-    printf '  *"Set"*"KEEP_ALIVE"*) "${SED_CMD[@]}" "s/5m/30m/g" "$p" ;;\n'
-    printf '  *"Set"*"CONTEXT_LENGTH"*) "${SED_CMD[@]}" "s/131072/524288/g" "$p" ;;\n'
-    printf '  *"Add"*) true ;;\n'
-    printf 'esac\n'
-  } >"$stub"
-  chmod +x "$stub"
+# PlistBuddy that reports the given values: stub_plist_values KEEP_ALIVE [CONTEXT_LENGTH]
+stub_plist_values() {
+  STUB_KEEP_ALIVE="$1" STUB_CONTEXT_LENGTH="${2:-}"
+  stub_plist_buddy() {
+    [[ "$2" == *"OLLAMA_KEEP_ALIVE"* ]] && printf '%s\n' "$STUB_KEEP_ALIVE" && return 0
+    [[ "$2" == *"OLLAMA_CONTEXT_LENGTH"* && -n "$STUB_CONTEXT_LENGTH" ]] && printf '%s\n' "$STUB_CONTEXT_LENGTH" && return 0
+    return 1
+  }
 }
 
-select_sed_cmd
-
-# Fast temp dir creation without mktemp overhead
-_make_test_tmpdir() {
-  local name="$1"
-  local dir="/tmp/test_${name}_$$"
-  rm -rf "$dir" 2>/dev/null || true
-  mkdir -p "$dir"
-  printf '%s' "$dir"
-}
-
-reset_state() {
-  true
-}
-
-# Fast stub writer: use printf instead of cat <<'EOF' to reduce overhead
-fast_stub() {
-  local path="$1" body="$2"
-  printf '#!/usr/bin/env bash\nset -euo pipefail\n%s\n' "$body" >"$path"
-  chmod +x "$path"
-}
-
-# Helper to create simple one-liner stubs
-simple_stub() {
-  local path="$1"
-  shift
-  {
-    printf '#!/usr/bin/env bash\n'
-    printf '%s\n' "$@"
-  } >"$path"
-  chmod +x "$path"
+# PlistBuddy that reads and edits the plist file.
+stub_editable_plist_buddy() {
+  stub_plist_buddy() {
+    local path="${!#}" content=""
+    content="$(<"$path")"
+    case "$2" in
+      *Print*KEEP_ALIVE*) [[ "$content" == *30m* ]] && printf '30m\n' || printf '5m\n' ;;
+      *Print*CONTEXT_LENGTH*) [[ "$content" == *524288* ]] && printf '524288\n' || printf '131072\n' ;;
+      *Set*KEEP_ALIVE*) printf '%s\n' "${content//5m/30m}" >"$path" ;;
+      *Set*CONTEXT_LENGTH*) printf '%s\n' "${content//131072/524288}" >"$path" ;;
+    esac
+  }
 }
 
 # Helper to create plist files efficiently
@@ -111,130 +90,68 @@ test_desired_context_length_defaults_to_524288() {
 }
 
 test_run_main_applies_launchctl_value_on_macos() {
-  local tmp_dir=""
-  local plist_path=""
   local output=""
   local status=0
 
-  tmp_dir="$(_make_test_tmpdir "apply_launchctl")"
-  plist_path="$tmp_dir/homebrew.mxcl.ollama.plist"
-  make_plist_with_env "$plist_path" "30m" "524288"
+  make_plist_with_env "$OLLAMA_HOMEBREW_PLIST" "30m" "524288"
 
-  mkdir -p "$tmp_dir/bin"
-  simple_stub "$tmp_dir/bin/uname" "printf 'Darwin\n'"
-  simple_stub "$tmp_dir/bin/pgrep" "printf '61055\n'"
-  simple_stub "$tmp_dir/bin/ps" "printf '/opt/homebrew/opt/ollama/bin/ollama serve\n'"
-  printf '#!/usr/bin/env bash\nset -euo pipefail\n[[ "$1" == "setenv" ]] && { printf "%%s %%s %%s\n" "$1" "$2" "$3" >>"${TEST_LAUNCHCTL_LOG:?}"; exit 0; }\n[[ "$1" == "getenv" ]] && exit 0\nexit 1\n' >"$tmp_dir/bin/launchctl"
-  chmod +x "$tmp_dir/bin/launchctl"
-  printf '#!/usr/bin/env bash\nset -euo pipefail\n[[ "$2" == *"OLLAMA_KEEP_ALIVE"* ]] && printf "30m\n" && exit 0\n[[ "$2" == *"OLLAMA_CONTEXT_LENGTH"* ]] && printf "524288\n" && exit 0\nexit 1\n' >"$tmp_dir/bin/PlistBuddy"
-  chmod +x "$tmp_dir/bin/PlistBuddy"
+  stub_plist_values 30m 524288
 
-  TEST_LAUNCHCTL_LOG="$tmp_dir/launchctl.log" \
-    OLLAMA_HOMEBREW_PLIST="$plist_path" \
-    OLLAMA_PLIST_BUDDY="$tmp_dir/bin/PlistBuddy" \
-    OLLAMA_PROCESS_NAME=ollama \
-    PATH="$tmp_dir/bin:$PATH" \
-    capture_command output status run_main
+  capture_command output status run_main
 
   local launchctl_log_contents
-  launchctl_log_contents="$(cat "$tmp_dir/launchctl.log")"
+  launchctl_log_contents="$(<"$TEST_LAUNCHCTL_LOG")"
   assert_status "0" "$status" "verify_ollama succeeds on macOS"
   assert_contains "$output" "Set OLLAMA_KEEP_ALIVE=30m for this login session" "verify_ollama reports the applied value"
   assert_contains "$output" "Set OLLAMA_CONTEXT_LENGTH=524288 for this login session" "verify_ollama reports the applied context value"
   assert_contains "$output" "Restart Ollama and any VS Code windows" "verify_ollama explains restart requirement"
   assert_contains "$launchctl_log_contents" "setenv OLLAMA_KEEP_ALIVE 30m" "verify_ollama writes launchctl env"
   assert_contains "$launchctl_log_contents" "setenv OLLAMA_CONTEXT_LENGTH 524288" "verify_ollama writes launchctl context env"
-  rm -rf "$tmp_dir"
-  true
 }
 
 test_run_main_fails_when_homebrew_plist_is_wrong() {
-  local tmp_dir=""
-  local plist_path=""
   local output=""
   local status=0
 
-  tmp_dir="$(_make_test_tmpdir "fail_wrong_plist")"
-  plist_path="$tmp_dir/homebrew.mxcl.ollama.plist"
-  make_plist_with_env "$plist_path" "5m" "131072"
+  make_plist_with_env "$OLLAMA_HOMEBREW_PLIST" "5m" "131072"
 
-  mkdir -p "$tmp_dir/bin"
-  simple_stub "$tmp_dir/bin/uname" "printf 'Darwin\n'"
-  simple_stub "$tmp_dir/bin/launchctl" "exit 0"
-  printf '#!/usr/bin/env bash\nset -euo pipefail\n[[ "$2" == *"OLLAMA_KEEP_ALIVE"* ]] && printf "5m\n" && exit 0\nexit 1\n' >"$tmp_dir/bin/PlistBuddy"
-  chmod +x "$tmp_dir/bin/PlistBuddy"
+  stub_plist_values 5m
 
-  TEST_LAUNCHCTL_LOG="$tmp_dir/launchctl.log" \
-    OLLAMA_HOMEBREW_PLIST="$plist_path" \
-    OLLAMA_PLIST_BUDDY="$tmp_dir/bin/PlistBuddy" \
-    OLLAMA_PROCESS_NAME=ollama \
-    PATH="$tmp_dir/bin:$PATH" \
-    capture_command output status run_main
+  capture_command output status run_main
 
   assert_status "1" "$status" "verify_ollama fails when homebrew plist is wrong"
   assert_contains "$output" "does not set OLLAMA_KEEP_ALIVE=30m" "verify_ollama reports plist mismatch"
   assert_contains "$output" "next step: bin/verify_ollama --fix" "verify_ollama provides plist fix next step"
-  rm -rf "$tmp_dir"
 }
 
 test_run_main_fails_when_ollama_is_not_running() {
-  local tmp_dir=""
-  local plist_path=""
   local output=""
   local status=0
 
-  tmp_dir="$(_make_test_tmpdir "fail_not_running")"
-  plist_path="$tmp_dir/homebrew.mxcl.ollama.plist"
-  make_plist_with_env "$plist_path" "30m" "524288"
+  make_plist_with_env "$OLLAMA_HOMEBREW_PLIST" "30m" "524288"
 
-  mkdir -p "$tmp_dir/bin"
-  simple_stub "$tmp_dir/bin/uname" "printf 'Darwin\n'"
-  simple_stub "$tmp_dir/bin/launchctl" "exit 0"
-  printf '#!/usr/bin/env bash\nset -euo pipefail\n[[ "$2" == *"OLLAMA_KEEP_ALIVE"* ]] && printf "30m\n" && exit 0\n[[ "$2" == *"OLLAMA_CONTEXT_LENGTH"* ]] && printf "524288\n" && exit 0\nexit 1\n' >"$tmp_dir/bin/PlistBuddy"
-  simple_stub "$tmp_dir/bin/pgrep" "exit 1"
-  chmod +x "$tmp_dir/bin/PlistBuddy"
+  stub_plist_values 30m 524288
+  pgrep() { return 1; }
 
-  TEST_LAUNCHCTL_LOG="$tmp_dir/launchctl.log" \
-    OLLAMA_HOMEBREW_PLIST="$plist_path" \
-    OLLAMA_PLIST_BUDDY="$tmp_dir/bin/PlistBuddy" \
-    OLLAMA_PROCESS_NAME=ollama \
-    PATH="$tmp_dir/bin:$PATH" \
-    capture_command output status run_main
+  capture_command output status run_main
 
   assert_status "1" "$status" "verify_ollama fails when ollama is not running"
   assert_contains "$output" "Ollama is not running" "verify_ollama reports missing process"
   assert_contains "$output" "next step: brew services start ollama" "verify_ollama suggests the start command"
-  rm -rf "$tmp_dir"
 }
 
 test_run_main_fix_repairs_homebrew_plist_and_restarts() {
-  local tmp_dir=""
-  local plist_path=""
   local output=""
   local status=0
 
-  tmp_dir="$(_make_test_tmpdir "fix_repairs_plist")"
-  plist_path="$tmp_dir/homebrew.mxcl.ollama.plist"
-  make_plist_with_env "$plist_path" "5m" "131072"
+  make_plist_with_env "$OLLAMA_HOMEBREW_PLIST" "5m" "131072"
 
-  mkdir -p "$tmp_dir/bin"
-  simple_stub "$tmp_dir/bin/uname" "printf 'Darwin\n'"
-  simple_stub "$tmp_dir/bin/pgrep" "printf '61055\n'"
-  simple_stub "$tmp_dir/bin/ps" "printf '/opt/homebrew/opt/ollama/bin/ollama serve\n'"
-  printf '#!/usr/bin/env bash\nset -euo pipefail\n[[ "$1" == "setenv" ]] && { printf "%%s %%s %%s\n" "$1" "$2" "$3" >>"${TEST_LAUNCHCTL_LOG:?}"; exit 0; }\n[[ "$1" == "getenv" ]] && exit 0\n' >"$tmp_dir/bin/launchctl"
-  chmod +x "$tmp_dir/bin/launchctl"
-  write_editing_plist_stub "$tmp_dir/bin/PlistBuddy"
+  stub_editable_plist_buddy
 
-  TEST_LAUNCHCTL_LOG="$tmp_dir/launchctl.log" \
-    OLLAMA_HOMEBREW_PLIST="$plist_path" \
-    OLLAMA_PLIST_BUDDY="$tmp_dir/bin/PlistBuddy" \
-    OLLAMA_BREW_CMD="$tmp_dir/bin/brew" \
-    OLLAMA_PROCESS_NAME=ollama \
-    PATH="$tmp_dir/bin:$PATH" \
-    capture_command output status run_main --fix
+  capture_command output status run_main --fix
 
   local plist_contents
-  plist_contents="$(cat "$plist_path")"
+  plist_contents="$(<"$OLLAMA_HOMEBREW_PLIST")"
   assert_status "0" "$status" "verify_ollama --fix succeeds"
   assert_contains "$output" "Homebrew Ollama plist" "verify_ollama --fix warns about the bad plist"
   assert_contains "$output" "editing: adding \"OLLAMA_KEEP_ALIVE=30m\"" "verify_ollama --fix reports the edit"
@@ -243,41 +160,28 @@ test_run_main_fix_repairs_homebrew_plist_and_restarts() {
   assert_contains "$output" "next step: brew services restart ollama" "verify_ollama --fix gives the restart next step"
   assert_contains "$plist_contents" "30m" "verify_ollama --fix repairs the plist"
   assert_contains "$plist_contents" "524288" "verify_ollama --fix repairs the context length"
-  rm -rf "$tmp_dir"
 }
 
 test_run_main_fix_survives_launchctl_setenv_failure() {
-  local tmp_dir=""
-  local plist_path=""
   local output=""
   local status=0
 
-  tmp_dir="$(_make_test_tmpdir "fix_survives_failure")"
-  plist_path="$tmp_dir/homebrew.mxcl.ollama.plist"
-  make_plist_with_env "$plist_path" "5m" "131072"
+  make_plist_with_env "$OLLAMA_HOMEBREW_PLIST" "5m" "131072"
 
-  mkdir -p "$tmp_dir/bin"
-  simple_stub "$tmp_dir/bin/uname" "printf 'Darwin\n'"
-  simple_stub "$tmp_dir/bin/pgrep" "printf '61055\n'"
-  simple_stub "$tmp_dir/bin/ps" "printf '/opt/homebrew/opt/ollama/bin/ollama serve\n'"
-  printf '#!/usr/bin/env bash\nset -euo pipefail\n[[ "$1" == "getenv" ]] && exit 0\n[[ "$1" == "setenv" ]] && { printf "Could not set environment: 150: Operation not permitted while System Integrity Protection is engaged\n" >&2; exit 1; }\nexit 1\n' >"$tmp_dir/bin/launchctl"
-  chmod +x "$tmp_dir/bin/launchctl"
-  write_editing_plist_stub "$tmp_dir/bin/PlistBuddy"
+  stub_editable_plist_buddy
+  launchctl() {
+    [[ "$1" == "getenv" ]] && return 0
+    [[ "$1" == "setenv" ]] && { printf 'Could not set environment: 150: Operation not permitted while System Integrity Protection is engaged\n' >&2; return 1; }
+    return 1
+  }
 
-  TEST_LAUNCHCTL_LOG="$tmp_dir/launchctl.log" \
-    OLLAMA_HOMEBREW_PLIST="$plist_path" \
-    OLLAMA_PLIST_BUDDY="$tmp_dir/bin/PlistBuddy" \
-    OLLAMA_BREW_CMD="$tmp_dir/bin/brew" \
-    OLLAMA_PROCESS_NAME=ollama \
-    PATH="$tmp_dir/bin:$PATH" \
-    capture_command output status run_main --fix
+  capture_command output status run_main --fix
 
   assert_status "0" "$status" "verify_ollama --fix ignores launchctl setenv failure"
   assert_contains "$output" "Could not set OLLAMA_KEEP_ALIVE=30m for this login session." "verify_ollama warns about the session env failure"
   assert_contains "$output" "next step: run bin/verify_ollama without sudo, or set it manually with launchctl" "verify_ollama explains the fallback"
   assert_contains "$output" "done, edit successful" "verify_ollama still completes the plist repair"
-  assert_contains "$(cat "$plist_path")" "30m" "verify_ollama still repairs the plist"
-  rm -rf "$tmp_dir"
+  assert_contains "$(<"$OLLAMA_HOMEBREW_PLIST")" "30m" "verify_ollama still repairs the plist"
 }
 
 test_sourcing_ai_tools_exports_keep_alive() {
@@ -293,15 +197,12 @@ test_sourcing_ai_tools_keeps_export_stable() {
 }
 
 test_run_main_skips_outside_macos() {
-  local tmp_dir=""
   local output=""
   local status=0
 
-  tmp_dir="$(mktemp -d)"
-  mkdir -p "$tmp_dir/bin"
-  simple_stub "$tmp_dir/bin/uname" "printf 'Linux\n'"
+  uname() { printf 'Linux\n'; }
 
-  PATH="$tmp_dir/bin:$PATH" capture_command output status run_main
+  capture_command output status run_main
 
   assert_status "0" "$status" "verify_ollama skips non-macOS hosts"
   assert_contains "$output" "Skipping: Ollama launchd env setup is only needed on macOS." "verify_ollama explains the skip"
@@ -310,9 +211,9 @@ test_run_main_skips_outside_macos() {
 test_launch_agent_plist_targets_verify_ollama() {
   local plist_contents=""
 
-  plist_contents="$(cat "$VERIFY_OLLAMA_PLIST")"
+  plist_contents="$(<"$VERIFY_OLLAMA_PLIST")"
   assert_contains "$plist_contents" "bin/verify_ollama" "launch agent calls the verifier script"
   assert_contains "$plist_contents" "RunAtLoad" "launch agent runs at login"
 }
 
-run_tests "$@"
+run_tests_parallel "$@"

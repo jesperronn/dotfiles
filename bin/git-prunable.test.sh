@@ -23,6 +23,9 @@ export GIT_CALLS="$TEST_TMP_DIR/git-calls" GIT_LOG_DIR="$TEST_TMP_DIR"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 
+# no background `git maintenance` process after every commit/merge
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false
+
 g() { git -C "$REPO" "$@"; }
 
 commit_file() { # dir file
@@ -104,6 +107,13 @@ build_repo() {
   g gc -q # pack loose objects: fewer files
 }
 
+# tests run in parallel on the shared fixture; only what they write is private
+setup_each_test() {
+  local dir="$TEST_TMP_DIR/$1"
+  mkdir "$dir"
+  GIT_CALLS="$dir/git-calls" GIT_LOG_DIR="$dir" FZF_STUB="$dir/fzf-stub"
+}
+
 # exported into the script under test; everything not listed reaches real git
 mock_git() {
   case "$*" in
@@ -150,7 +160,7 @@ test_dry_run() {
 }
 
 make_fzf_stub() {
-  FZF_STUB="$TEST_TMP_DIR/fzf-stub"
+  FZF_STUB="${FZF_STUB:-$TEST_TMP_DIR/fzf-stub}"
   cat > "$FZF_STUB" <<'EOS'
 #!/usr/bin/env bash
 # fake fzf: print stdin lines whose first field matches $FZF_STUB_PICK
@@ -193,7 +203,7 @@ test_apply() {
   done
   assert_contains "$made" "worktree remove $(cd "$TEST_TMP_DIR" && pwd -P)/wt_clean" "apply: clean worktree removed"
   assert_not_contains "$made" "wt_dirty" "apply: dirty worktree untouched"
-  assert_contains "$(cat "$TEST_TMP_DIR/prunable.log")" " squashed " "apply: recovery log records branch"
+  assert_contains "$(cat "$GIT_LOG_DIR/prunable.log")" " squashed " "apply: recovery log records branch"
 }
 
 test_gone_unmerged() {
@@ -217,23 +227,8 @@ test_fetch_is_opt_in() {
   assert_contains "$(calls)" "fetch -q --prune" "--fetch fetches and prunes"
 }
 
-test_fixture_untouched() {
-  assert_eq "$FIXTURE_STATE" "$(repo_state)" "fixture unchanged after all runs"
-}
-
-main() {
-  build_repo
-  FIXTURE_STATE=$(repo_state)
-  run_tests \
-    test_dry_run \
-    test_interactive \
-    test_apply \
-    test_gone_unmerged \
-    test_dangling_origin_head \
-    test_bad_base \
-    test_fetch_is_opt_in \
-    test_fixture_untouched \
-    "$@"
-}
-
-main "$@"
+build_repo
+FIXTURE_STATE=$(repo_state)
+run_tests_parallel "$@"
+# after every test has finished, so not a test_ function
+assert_eq "$FIXTURE_STATE" "$(repo_state)" "fixture unchanged after all runs"

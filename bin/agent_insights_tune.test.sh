@@ -16,8 +16,18 @@ trap 'cleanup_test_tmp' EXIT
 HOME_DIR="$TEST_TMP/home"
 ROOT="$TEST_TMP/sessions"
 STUB="$TEST_TMP/stub_llm"
-CALLS="$TEST_TMP/calls.log"
-MARKER="$TEST_TMP/llm_called"
+RUN_DIR="$TEST_TMP"
+CALLS="$RUN_DIR/calls.log"
+MARKER="$RUN_DIR/llm_called"
+
+# The fixture (ROOT, HOME_DIR, STUB) is shared and only read; each test gets its own
+# run files. Only the LLM-run test writes under HOME_DIR (the default report path).
+setup_each_test() {
+  RUN_DIR="$TEST_TMP/$1"
+  CALLS="$RUN_DIR/calls.log"
+  MARKER="$RUN_DIR/llm_called"
+  mkdir -p "$RUN_DIR"
+}
 
 # Builds fake sessions (omp format), fake omlx/MTPLX data under a temp HOME, and a stub LLM.
 # Never touches the real HOME. Alpha: 4 sessions (one shared with beta, one 13h long, one with a compaction);
@@ -192,13 +202,13 @@ STUBEOF
 
 # Runs tune with the temp HOME; sets OUT, ERR, STATUS. Fresh call log per run.
 run_tune() {
-  rm -rf "$CALLS" "$MARKER" "$TEST_TMP/prompts"
-  mkdir -p "$TEST_TMP/prompts"
+  rm -rf "$CALLS" "$MARKER" "$RUN_DIR/prompts"
+  mkdir -p "$RUN_DIR/prompts"
   STATUS=0
   export MARKER CALLS
-  PROMPT_DIR="$TEST_TMP/prompts" STUB_MODE="${STUB_MODE:-ok}" HOME="$HOME_DIR" "$SCRIPT_UNDER_TEST" omp tune --root "$ROOT" --llm "$STUB" "$@" >"$TEST_TMP/out" 2>"$TEST_TMP/err" || STATUS=$?
-  OUT="$(<"$TEST_TMP/out")"
-  ERR="$(<"$TEST_TMP/err")"
+  PROMPT_DIR="$RUN_DIR/prompts" STUB_MODE="${STUB_MODE:-ok}" HOME="$HOME_DIR" "$SCRIPT_UNDER_TEST" omp tune --root "$ROOT" --llm "$STUB" "$@" >"$RUN_DIR/out" 2>"$RUN_DIR/err" || STATUS=$?
+  OUT="$(<"$RUN_DIR/out")"
+  ERR="$(<"$RUN_DIR/err")"
 }
 
 call_count() {
@@ -325,11 +335,11 @@ test_llm_run_privacy_line_and_reports() {
   assert_contains "$ERR" "config.yml (" "privacy line: config file"
   assert_contains "$ERR" "to LLM command: $STUB" "privacy line: target command"
   local prompts
-  prompts="$(cat "$TEST_TMP"/prompts/model.*.txt "$TEST_TMP"/prompts/reduce.*.txt)"
+  prompts="$(cat "$RUN_DIR"/prompts/model.*.txt "$RUN_DIR"/prompts/reduce.*.txt)"
   assert_no_secrets "$prompts" "stub prompts"
   assert_contains "$prompts" "requests=10 over 1 active hours" "stub received omlx evidence"
   assert_contains "$prompts" "best mode D2" "stub received mtplx evidence"
-  assert_not_contains "$(cat "$TEST_TMP"/prompts/model.1.txt)" "best mode D2" "alpha prompt carries no mtplx evidence"
+  assert_not_contains "$(cat "$RUN_DIR"/prompts/model.1.txt)" "best mode D2" "alpha prompt carries no mtplx evidence"
   local t
   for t in "## Across models" "OVERVIEW-PARA" "RANK-WHY" "## Measured - alpha-model-4bit" "## Verdict - alpha-model-4bit" \
     "## Waste hotspots - mtplx-beta-model" "## Settings to change - mtplx-beta-model" "## Rules/prompts for this model - alpha-model-4bit" \
@@ -417,4 +427,4 @@ test_header_counts_sessions_using_the_model() {
 }
 
 build_fixture
-run_tests "$@"
+run_tests_parallel "$@"

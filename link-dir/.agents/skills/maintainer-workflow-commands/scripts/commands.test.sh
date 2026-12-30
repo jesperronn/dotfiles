@@ -4,9 +4,14 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "${BASH_SOURCE[0]%/*}" && pwd -P)"
+# Never read the developer's git config: it may sign commits with a real key.
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TEMPLATE_DIR=''
 source "${BASH_TEST_LIB:-$SCRIPT_DIR/../../../../../bin/lib/bash_test.sh}"
 TEST_TMP_DIR="$(mktemp -d)"
-cleanup_test_tmp() { rm -rf "$TEST_TMP_DIR"; }
+cleanup_test_tmp() {
+  chmod -R u+w "$TEST_TMP_DIR"
+  rm -rf "$TEST_TMP_DIR"
+}
 trap 'cleanup_test_tmp' EXIT
 "$SCRIPT_DIR/bootstrap" --files=setup,dev,test,lint,deps,workflows,troubleshoot,changelog,release \
   --lang=bash,ruby,js,go,java --output="$TEST_TMP_DIR/generated" >/dev/null
@@ -20,7 +25,7 @@ mk_project() {
   cp -R "$BIN_DIR/." "$dir/bin/"
   rm -f "$dir/bin/commands.test.sh" # the copy would run itself through bin/test --bash
   for f in "$@"; do
-    mkdir -p "$dir/$(dirname "$f")"
+    [[ "$f" != */* ]] || mkdir -p "$dir/${f%/*}"
     : >"$dir/$f"
   done
   git -C "$dir" init -q
@@ -219,79 +224,103 @@ commit_at() {
 $body}"
 }
 
+FIXTURES="$TEST_TMP_DIR/fixtures"
+CHANGELOG="$BIN_DIR/changelog"
+
+# snapshot REPO NAME: keep the history so far as its own repo.
+snapshot() { cp -R "$1" "$FIXTURES/$2"; }
+
+# Repos for the changelog tests, built once and then read-only: next, render and
+# due only read, and update can write elsewhere with --file.
+build_changelog_fixtures() {
+  local work="$TEST_TMP_DIR/history"
+  mkdir -p "$FIXTURES"
+
+  # Version rules: each snapshot adds one commit to the one before.
+  git init -q "$work"
+  commit_at "$work" 1000 "chore: init"
+  snapshot "$work" chore-only
+  commit_at "$work" 1100 "feat(api): add export"
+  snapshot "$work" first-feat
+  git -C "$work" tag v1.2.3
+  commit_at "$work" 1200 "docs: typo"
+  snapshot "$work" docs
+  commit_at "$work" 1300 "fix: crash"
+  snapshot "$work" fix
+  commit_at "$work" 1400 "feat: more"
+  snapshot "$work" feat
+  commit_at "$work" 1500 "refactor: x" "BREAKING CHANGE: api removed"
+  snapshot "$work" breaking
+
+  # Histories on top of a v1.0.0 release, for render and update.
+  work="$TEST_TMP_DIR/released"
+  git init -q "$work"
+  commit_at "$work" 0 "chore: init"
+  git -C "$work" tag v1.0.0
+  snapshot "$work" released-fix
+  commit_at "$work" 1000 "feat(api): add export"
+  snapshot "$work" released-feat
+  commit_at "$work" 1100 "fix: crash"
+  commit_at "$work" 1200 "perf!: drop cache"
+  snapshot "$work" released-mixed
+  work="$FIXTURES/released-fix"
+  commit_at "$work" 1000 "fix: crash"
+
+  git init -q "$FIXTURES/quiet-period"
+  commit_at "$FIXTURES/quiet-period" 10000 "feat: x"
+
+  chmod -R a-w "$FIXTURES"
+}
+
 test_changelog_bumps_from_conventional_commits() {
-  local out st dir
-  dir="$(mk_project c1 README.md)"
-  commit_at "$dir" 1000 "chore: init"
-  run out st "$dir" bin/changelog next
-  assert_status 3 "$st" "nothing releasable exits 3"
-  assert_contains "$out" "nothing releasable" "says why"
-  commit_at "$dir" 1100 "feat(api): add export"
-  run out st "$dir" bin/changelog next
-  assert_eq "v0.1.0" "$out" "first feat without tags gives v0.1.0"
-  git -C "$dir" tag v1.2.3
-  commit_at "$dir" 1200 "docs: typo"
-  run out st "$dir" bin/changelog next
-  assert_status 3 "$st" "docs alone is not releasable"
-  commit_at "$dir" 1300 "fix: crash"
-  run out st "$dir" bin/changelog next
-  assert_eq "v1.2.4" "$out" "fix gives a patch bump"
-  commit_at "$dir" 1400 "feat: more"
-  run out st "$dir" bin/changelog next
-  assert_eq "v1.3.0" "$out" "feat gives a minor bump"
-  commit_at "$dir" 1500 "refactor: x" "BREAKING CHANGE: api removed"
-  run out st "$dir" bin/changelog next
-  assert_eq "v2.0.0" "$out" "BREAKING CHANGE footer gives major"
+  local out st case
+  # fixture=expected version; "none" means nothing releasable (exit 3).
+  for case in chore-only=none first-feat=v0.1.0 docs=none fix=v1.2.4 feat=v1.3.0 breaking=v2.0.0; do
+    run out st "$FIXTURES/${case%=*}" "$CHANGELOG" next
+    if [[ "${case#*=}" == none ]]; then
+      assert_status 3 "$st" "${case%=*}: nothing releasable exits 3"
+      assert_contains "$out" "nothing releasable" "${case%=*}: says why"
+    else
+      assert_eq "${case#*=}" "$out" "${case%=*}: next version"
+    fi
+  done
 }
 
 test_changelog_render_groups_entries() {
-  local out st dir
-  dir="$(mk_project c2 README.md)"
-  git -C "$dir" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "chore: init"
-  git -C "$dir" tag v1.0.0
-  commit_at "$dir" 1000 "feat(api): add export"
-  commit_at "$dir" 1100 "fix: crash"
-  commit_at "$dir" 1200 "perf!: drop cache"
-  run out st "$dir" bin/changelog render
+  local out st dir="$FIXTURES/released-mixed"
+  run out st "$dir" "$CHANGELOG" render
   assert_status 0 "$st" "render exits 0"
   assert_contains "$out" "## v2.0.0" "heading has the next version"
   assert_contains "$out" "### Changed (BREAKING)" "breaking section"
   assert_contains "$out" "### Added" "added section"
   assert_contains "$out" "- **api:** add export (" "scope and description format"
   assert_contains "$out" "### Fixed" "fixed section"
-  run out st "$dir" bin/changelog render --repo "$TEST_TMP_DIR/nope"
+  run out st "$dir" "$CHANGELOG" render --repo "$TEST_TMP_DIR/nope"
   assert_status 1 "$st" "bad repo exits 1"
-  run out st "$dir" bin/changelog bogus
+  run out st "$dir" "$CHANGELOG" bogus
   assert_status 2 "$st" "unknown subcommand exits 2"
 }
 
 test_changelog_due_uses_quiet_period() {
-  local out st dir
-  dir="$(mk_project c3 README.md)"
-  commit_at "$dir" 10000 "feat: x"
-  run out st "$dir" bin/changelog due --now 1700010600
+  local out st dir="$FIXTURES/quiet-period"
+  run out st "$dir" "$CHANGELOG" due --now 1700010600
   assert_status 4 "$st" "inside the grace period exits 4"
   assert_eq "1h50m" "$out" "prints the time left"
-  run out st "$dir" bin/changelog due --now 1700017200
+  run out st "$dir" "$CHANGELOG" due --now 1700017200
   assert_status 0 "$st" "after the grace period exits 0"
   assert_eq "due" "$out" "prints due"
-  run out st "$dir" bin/changelog due --grace 90m --now 1700010000
+  run out st "$dir" "$CHANGELOG" due --grace 90m --now 1700010000
   assert_eq "1h30m" "$out" "custom grace"
-  run out st "$dir" bin/changelog due --grace nope
+  run out st "$dir" "$CHANGELOG" due --grace nope
   assert_status 2 "$st" "bad grace exits 2"
 }
 
 test_changelog_update_inserts_section() {
-  local out st dir
-  dir="$(mk_project c4 README.md)"
-  git -C "$dir" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "chore: init"
-  git -C "$dir" tag v1.0.0
-  commit_at "$dir" 1000 "feat(api): add export"
-  printf '# Changelog\n\n## [Unreleased]\n\n- hand written\n\n## [1.0.0] - 2026-01-01\n\n- old\n' >"$dir/CHANGELOG.md"
-  run out st "$dir" bin/changelog update --date 2026-02-03
+  local out st dir="$FIXTURES/released-feat" notes="$TEST_TMP_DIR/inserts.md" file
+  printf '# Changelog\n\n## [Unreleased]\n\n- hand written\n\n## [1.0.0] - 2026-01-01\n\n- old\n' >"$notes"
+  run out st "$dir" "$CHANGELOG" update --file "$notes" --date 2026-02-03
   assert_status 0 "$st" "update exits 0"
-  local file
-  file="$(cat "$dir/CHANGELOG.md")"
+  file="$(<"$notes")"
   assert_contains "$file" "## [1.1.0] - 2026-02-03" "new heading uses Keep a Changelog form"
   assert_contains "$file" "- **api:** add export (" "entry is inserted"
   assert_contains "$file" "- hand written" "Unreleased body stays by default"
@@ -301,29 +330,30 @@ test_changelog_update_inserts_section() {
   else
     test_fail "section order" "$file"
   fi
-  run out st "$dir" bin/changelog update --date 2026-02-03
+  run out st "$dir" "$CHANGELOG" update --file "$notes" --date 2026-02-03
   assert_status 1 "$st" "second update refuses a duplicate version"
   assert_contains "$out" "already has a section" "says why"
 }
 
 test_changelog_update_replace_unreleased_and_create() {
-  local out st dir file
-  dir="$(mk_project c5 README.md)"
-  git -C "$dir" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "chore: init"
-  git -C "$dir" tag v1.0.0
-  commit_at "$dir" 1000 "fix: crash"
+  local out st dir="$TEST_TMP_DIR/default-file" file
+  # A writable copy: this one checks that update writes CHANGELOG.md in the repo.
+  cp -R "$FIXTURES/released-fix" "$dir"
+  chmod -R u+w "$dir"
   printf '# Changelog\n\n## [Unreleased]\n\n- hand written\n\n## [1.0.0] - 2026-01-01\n' >"$dir/CHANGELOG.md"
-  run out st "$dir" bin/changelog update --replace-unreleased --date 2026-02-03
+  run out st "$dir" "$CHANGELOG" update --replace-unreleased --date 2026-02-03
   file="$(cat "$dir/CHANGELOG.md")"
   assert_not_contains "$file" "hand written" "--replace-unreleased drops the body"
   assert_contains "$file" "## [Unreleased]" "...but keeps the heading"
   assert_contains "$file" "## [1.0.1] - 2026-02-03" "patch section added"
   rm "$dir/CHANGELOG.md"
-  run out st "$dir" bin/changelog update --date 2026-02-03
+  run out st "$dir" "$CHANGELOG" update --date 2026-02-03
   assert_status 0 "$st" "a missing file is created"
   assert_contains "$(cat "$dir/CHANGELOG.md")" "## [1.0.1] - 2026-02-03" "created file has the section"
-  run out st "$dir" bin/changelog next --file x.md
+  run out st "$dir" "$CHANGELOG" next --file x.md
   assert_status 2 "$st" "--file only applies to update"
 }
 
-run_tests "$@"
+build_changelog_fixtures
+# Tests only write to their own dirs, so they can run side by side.
+run_tests_parallel "$@"

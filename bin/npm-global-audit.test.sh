@@ -13,6 +13,7 @@ SCRIPT_UNDER_TEST="$DOTFILES_ROOT/bin/npm-global-audit"
 
 source "$DOTFILES_ROOT/bin/lib/bash_test.sh"
 
+MODULE_ROOT_DIR=""
 MODULE_TEMP_DIR=""
 MODULE_STUB_DIR=""
 TTY_PID=""
@@ -49,7 +50,7 @@ untrack_test_pid() {
 
 # Global cleanup: reap background commands before removing their barriers.
 cleanup_test_temps() {
-  local pid running
+  local pid running doomed="$MODULE_TEMP_DIR"
   set +e
   for pid in "${TEST_BG_PIDS[@]}"; do
     while :; do
@@ -60,22 +61,23 @@ cleanup_test_temps() {
     wait "$pid" 2>/dev/null
   done
   set -e
-  [[ -n "$MODULE_TEMP_DIR" && -d "$MODULE_TEMP_DIR" ]] && rm -rf "$MODULE_TEMP_DIR" || true
+  # A parallel test's subshell removes only its own scratch dir.
+  [[ "$BASHPID" != "$$" ]] || doomed="$MODULE_ROOT_DIR"
+  [[ -n "$doomed" && -d "$doomed" ]] && rm -rf "$doomed" || true
+  [[ "$BASHPID" == "$$" ]] || return 0
 
   find . -maxdepth 1 -type d -name "ptest_*" -exec rm -rf {} + 2>/dev/null || true
 }
 trap cleanup_test_temps EXIT
 
 setup_module() {
-  MODULE_TEMP_DIR="$(mktemp -d)"
-  MODULE_STUB_DIR="${MODULE_TEMP_DIR}/stub"
+  MODULE_ROOT_DIR="$(mktemp -d)"
+  MODULE_TEMP_DIR="$MODULE_ROOT_DIR"
+  MODULE_STUB_DIR="${MODULE_ROOT_DIR}/stub"
   mkdir -p "$MODULE_STUB_DIR"
-  MODULE_CPU_LOG="${MODULE_TEMP_DIR}/cpu.log"
-  MODULE_SLEEP_LOG="${MODULE_TEMP_DIR}/sleep.log"
-  : >"$MODULE_CPU_LOG"
-  : >"$MODULE_SLEEP_LOG"
-  export NPM_STUB_CPU_LOG="$MODULE_CPU_LOG"
-  export NPM_STUB_SLEEP_LOG="$MODULE_SLEEP_LOG"
+  export NPM_STUB_IDLE_FIFO="${MODULE_ROOT_DIR}/idle.fifo"
+  mkfifo "$NPM_STUB_IDLE_FIFO"
+  exec 9<>"$NPM_STUB_IDLE_FIFO"
 
   # One npm stub for every test. Builtins only (no subprocess per call):
   # process spawning dominates this suite's runtime. `install` records the
@@ -94,9 +96,11 @@ for ((i = 0; i < ${#args[@]}; i++)); do
   esac
 done
 vulns() { printf '{"metadata":{"vulnerabilities":%s}}\n' "$1"; }
+# Waiting on a FIFO nobody writes to backs off without spawning or spinning.
 wait_for() {
+  exec 9<>"$NPM_STUB_IDLE_FIFO"
   until [[ -e "$1" ]]; do
-    [[ "${NPM_STUB_POLL_INTERVAL:-0}" == 0 ]] || sleep "$NPM_STUB_POLL_INTERVAL"
+    read -r -t 0.005 -u 9 || true
   done
 }
 case "$cmd" in
@@ -169,6 +173,21 @@ STUB
   chmod +x "${MODULE_STUB_DIR}/npm" "${MODULE_STUB_DIR}/getconf" "${MODULE_STUB_DIR}/sysctl" "${MODULE_STUB_DIR}/sleep"
 }
 
+# Private scratch dir and probe logs, so tests can run concurrently. Barrier
+# cleanup is scoped to this dir too.
+setup_each_test() {
+  MODULE_TEMP_DIR="${MODULE_ROOT_DIR}/$1"
+  mkdir -p "$MODULE_TEMP_DIR"
+  MODULE_CPU_LOG="${MODULE_TEMP_DIR}/cpu.log"
+  MODULE_SLEEP_LOG="${MODULE_TEMP_DIR}/sleep.log"
+  : >"$MODULE_CPU_LOG"
+  : >"$MODULE_SLEEP_LOG"
+  export NPM_STUB_CPU_LOG="$MODULE_CPU_LOG"
+  export NPM_STUB_SLEEP_LOG="$MODULE_SLEEP_LOG"
+  # Subshells do not inherit the EXIT trap; reap this test's background runs.
+  [[ "$BASHPID" == "$$" ]] || trap cleanup_test_temps EXIT
+}
+
 # Scratch dir per test; clears the stub's behaviour switches.
 prepare() {
   W_DIR="$(mktemp -d "${MODULE_TEMP_DIR}/test.XXXXXX")"
@@ -182,21 +201,26 @@ spec_key() {
   printf '%s' "${spec//[^[:alnum:]]/_}"
 }
 
+# Builtin back-off between polls; the attempt limits give a ~10s timeout.
+idle() {
+  read -r -t 0.005 -u 9 || true
+}
+
 wait_for_file() {
   local file="$1" attempt
-  for ((attempt = 0; attempt < 1000; attempt++)); do
+  for ((attempt = 0; attempt < 2000; attempt++)); do
     [[ -e "$file" ]] && return 0
-    sleep "${TEST_POLL_INTERVAL:-0}"
+    idle
   done
   return 1
 }
 
 wait_for_transcript() {
   local needle="$1" attempt text=""
-  for ((attempt = 0; attempt < 1000; attempt++)); do
+  for ((attempt = 0; attempt < 2000; attempt++)); do
     [[ -f "$TTY_TRANSCRIPT" ]] && text="$(<"$TTY_TRANSCRIPT")"
     [[ "$text" == *"$needle"* ]] && return 0
-    sleep "${TEST_POLL_INTERVAL:-0}"
+    idle
   done
   return 1
 }
@@ -218,7 +242,7 @@ start_tty_run() {
   env PATH="${W_STUB}:${PATH}" NO_COLOR=1 \
     NPM_STUB_BARRIER_DIR="$package_barrier" \
     NPM_STUB_OUTDATED_BARRIER_DIR="$outdated_barrier" \
-    NPM_STUB_POLL_INTERVAL=0 NPM_GLOBAL_AUDIT_POLL_INTERVAL=0 \
+    NPM_GLOBAL_AUDIT_POLL_INTERVAL=0 \
     NPM_GLOBAL_AUDIT_TTY_COLUMNS="$columns" \
     NPM_GLOBAL_AUDIT_TTY_ROWS="$rows" \
     "${tty_command[@]}" \
@@ -322,8 +346,6 @@ run_script() {
 test_plain_run_rows_totals_and_npm_calls() {
   prepare
   local log_file="${W_DIR}/npm.log" log="" bad_sleeps=""
-  : >"$MODULE_CPU_LOG"
-  : >"$MODULE_SLEEP_LOG"
   export NPM_STUB_LOG="$log_file"
   run_script "$W_STUB" "1"
   log="$(<"$log_file")"
@@ -425,7 +447,7 @@ test_jobs_run_multiple_packages_before_first_install_finishes() {
   mkdir -p "$barrier_dir"
 
   env PATH="${W_STUB}:${PATH}" NO_COLOR=1 NPM_STUB_EVENT_LOG="$event_log" \
-    NPM_STUB_BARRIER_DIR="$barrier_dir" NPM_STUB_POLL_INTERVAL=0 \
+    NPM_STUB_BARRIER_DIR="$barrier_dir" \
     NPM_GLOBAL_AUDIT_POLL_INTERVAL=0 "$SCRIPT_UNDER_TEST" --jobs 2 \
     >"${W_DIR}/parallel.output" 2>&1 &
   local run_pid=$!
@@ -580,4 +602,4 @@ test_tty_narrow_terminal_keeps_one_physical_row_per_package() {
 # Setup module before running tests
 setup_module
 
-run_tests "$@"
+run_tests_parallel "$@"

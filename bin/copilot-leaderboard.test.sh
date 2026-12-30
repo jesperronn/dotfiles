@@ -8,15 +8,22 @@ BIN="$DOTFILES_ROOT/bin/copilot-leaderboard"
 
 source "$DOTFILES_ROOT/bin/lib/bash_test.sh"
 
+SUITE_TMP_DIR=""
 TEST_TMP_DIR=""
 
 cleanup_test_tmp() {
-  [[ -z "$TEST_TMP_DIR" ]] || rm -rf "$TEST_TMP_DIR"
+  [[ -z "$SUITE_TMP_DIR" ]] || rm -rf "$SUITE_TMP_DIR"
 }
 
 setup_tmpdir() {
-  TEST_TMP_DIR="$(mktemp -d)"
+  SUITE_TMP_DIR="$(mktemp -d)"
   trap 'cleanup_test_tmp' EXIT
+}
+
+# Private scratch dir per test, so tests can run concurrently.
+setup_each_test() {
+  TEST_TMP_DIR="$SUITE_TMP_DIR/$1"
+  mkdir -p "$TEST_TMP_DIR"
 }
 
 strip_ansi() {
@@ -599,4 +606,4 @@ test_help_uses_live_toml_accounts_only() {
 }
 
 setup_tmpdir
-run_tests "$@"
+run_tests_parallel "$@"

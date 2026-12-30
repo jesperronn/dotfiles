@@ -1,13 +1,18 @@
 """Behavior tests for the internal workflow generator; no network or host tools."""
+from concurrent.futures import ThreadPoolExecutor
 import shutil
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
+import threading
 import unittest
 
 ROOT = Path(__file__).resolve().parent.parent
 BOOTSTRAP = ROOT / 'scripts/bootstrap'
+# Never read the developer's git config: it may sign commits with a real key.
+os.environ.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1', GIT_TEMPLATE_DIR='')
 LANGS = ('bash', 'ruby', 'js', 'go', 'java')
 COMMANDS = ('setup', 'dev', 'test', 'lint', 'deps', 'workflows', 'troubleshoot', 'changelog', 'release')
 
@@ -28,16 +33,25 @@ class BootstrapTests(unittest.TestCase):
                               cwd=self.project, env=env, text=True, capture_output=True)
 
     def test_every_selection_has_only_selected_languages(self):
-        for languages in [*[(x,) for x in LANGS], ('js', 'java'), LANGS]:
+        selections = [*[(x,) for x in LANGS], ('js', 'java'), LANGS]
+
+        # Selections write to separate directories, so generate and probe them concurrently.
+        def probe(languages):
+            output = Path(self.tmp.name) / '-'.join(languages)
+            result = self.generate(','.join(languages), output=output)
+            if result.returncode:
+                return result, [], ''
+            scripts = [(path, path.read_text(),
+                        subprocess.run(['bash', '-n', str(path)], capture_output=True, text=True))
+                       for path in (output / 'bin').rglob('*') if path.is_file()]
+            return result, scripts, subprocess.check_output([str(output / 'bin/test'), '--help'], text=True)
+
+        with ThreadPoolExecutor(len(selections)) as pool:
+            probes = list(pool.map(probe, selections))
+        for languages, (result, scripts, help_text) in zip(selections, probes):
             with self.subTest(languages=languages):
-                output = Path(self.tmp.name) / '-'.join(languages)
-                result = self.generate(','.join(languages), output=output)
                 self.assertEqual(0, result.returncode, result.stderr)
-                for path in (output / 'bin').rglob('*'):
-                    if not path.is_file():
-                        continue
-                    source = path.read_text()
-                    syntax = subprocess.run(['bash', '-n', str(path)], capture_output=True, text=True)
+                for path, source, syntax in scripts:
                     self.assertEqual(0, syntax.returncode, str(path) + syntax.stderr)
                     for excluded in set(LANGS) - set(languages):
                         pattern = (r'--bash|(?:test|lint|setup|deps)_bash|[FP]_bash'
@@ -45,7 +59,6 @@ class BootstrapTests(unittest.TestCase):
                                    r'--go|(?:test|lint|setup|deps)_go|go\.mod|go (?:test|run|vet|get)|gofmt'
                                    if excluded == 'go' else r'(?<![A-Za-z])' + excluded + r'(?![A-Za-z])')
                         self.assertNotRegex(source, pattern, str(path))
-                help_text = subprocess.check_output([str(output / 'bin/test'), '--help'], text=True)
                 for language in languages:
                     self.assertIn('--' + language, help_text)
 
@@ -172,28 +185,48 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(2, self.run_script('troubleshoot').returncode)
 
 
+_release_template_lock = threading.Lock()
+_release_template = None
+
+
+def release_template(case):
+    """Build the released-project fixture once; each release case copies it."""
+    global _release_template
+    with _release_template_lock:
+        if _release_template is None:
+            tmp = tempfile.TemporaryDirectory()
+            project = Path(tmp.name) / 'project'
+            result = case.generate('java', 'release,changelog', output=project)
+            case.assertEqual(0, result.returncode, result.stderr)
+            for name in ('lint', 'test'):
+                path = project / 'bin' / name
+                path.write_text('#!/bin/bash\necho ' + name + ' >> "$RELEASE_CALLS"\n')
+                path.chmod(0o755)
+            (project / 'CHANGELOG.md').write_text('# Changelog\n\n## [Unreleased]\n\n- User notes\n\n## [1.0.0] - 2026-01-01\n\n- Old notes\n')
+
+            def git(*args):
+                subprocess.run(['git', '-C', str(project), *args], check=True, capture_output=True)
+
+            git('init', '-q', '-b', 'main')
+            for key, value in [('user.name', 'Test'), ('user.email', 'test@example.invalid'),
+                               ('commit.gpgsign', 'false'), ('tag.gpgsign', 'false'), ('core.hooksPath', '/dev/null')]:
+                git('config', key, value)
+            git('add', '.')
+            git('commit', '-qm', 'chore: initial')
+            git('tag', 'v1.0.0')
+            git('commit', '-q', '--allow-empty', '-m', 'feat: export')
+            _release_template = tmp
+        return Path(_release_template.name) / 'project'
+
+
 class ReleaseTests(unittest.TestCase):
     generate = BootstrapTests.generate
     run_script = BootstrapTests.run_script
     # Reuse fixtures, but do not inherit the generator cases a second time.
     def setUp(self):
         BootstrapTests.setUp(self)
-        result = self.generate('java', 'release,changelog')
-        self.assertEqual(0, result.returncode, result.stderr)
-        for name in ('lint', 'test'):
-            path = self.project / 'bin' / name
-            path.write_text('#!/bin/bash\necho ' + name + ' >> "$RELEASE_CALLS"\n')
-            path.chmod(0o755)
-        (self.project / 'CHANGELOG.md').write_text('# Changelog\n\n## [Unreleased]\n\n- User notes\n\n## [1.0.0] - 2026-01-01\n\n- Old notes\n')
+        shutil.copytree(release_template(self), self.project)
         self.git = shutil.which('git')
-        self.git_run('init', '-q', '-b', 'main')
-        for key, value in [('user.name', 'Test'), ('user.email', 'test@example.invalid'),
-                           ('commit.gpgsign', 'false'), ('tag.gpgsign', 'false'), ('core.hooksPath', '/dev/null')]:
-            self.git_run('config', key, value)
-        self.git_run('add', '.')
-        self.git_run('commit', '-qm', 'chore: initial')
-        self.git_run('tag', 'v1.0.0')
-        self.git_run('commit', '-q', '--allow-empty', '-m', 'feat: export')
         self.head = self.git_run('rev-parse', 'HEAD').stdout.strip()
         stubs = Path(self.tmp.name) / 'stubs'
         stubs.mkdir()
@@ -314,5 +347,28 @@ class ReleaseTests(unittest.TestCase):
                     self.assertEqual(original, (self.project / 'CHANGELOG.md').read_text())
 
 
+def run_parallel():
+    """Run every case concurrently; each owns its temp dir and passes env/cwd to subprocesses."""
+    loader = unittest.defaultTestLoader
+    tests = [test for group in loader.loadTestsFromModule(sys.modules[__name__]) for test in group]
+
+    def run(test):
+        result = unittest.TestResult()
+        test.run(result)
+        return result
+
+    with ThreadPoolExecutor(os.cpu_count()) as pool:
+        results = list(pool.map(run, tests))
+    for test, result in zip(tests, results):
+        print(test.id(), 'ok' if result.wasSuccessful() else 'FAIL')
+        for failed, trace in result.failures + result.errors:
+            print(failed, trace, sep='\n')
+    ran = sum(result.testsRun for result in results)
+    print('Ran', ran, 'tests')
+    return 0 if ran and all(result.wasSuccessful() for result in results) else 1
+
+
 if __name__ == '__main__':
-    unittest.main(verbosity=2)
+    if sys.argv[1:]:
+        unittest.main(verbosity=2)
+    sys.exit(run_parallel())
