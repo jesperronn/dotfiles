@@ -10,20 +10,24 @@ source "$DOTFILES_ROOT/bin/lib/bash_test.sh"
 
 TEST_TMP_DIR=""
 
+cleanup_test_tmp() {
+  rm -rf "$TEST_TMP_DIR"
+}
+
 setup_tmpdir() {
   TEST_TMP_DIR="$(mktemp -d)"
-  trap 'rm -rf "$TEST_TMP_DIR"' EXIT
+  trap 'cleanup_test_tmp' EXIT
   mkdir -p "$TEST_TMP_DIR/bin"
 
   cat >"$TEST_TMP_DIR/bin/op" <<'MOCK_OP'
-#!/usr/bin/env bash
+#!/bin/bash
 printf 'mock-op\n' >>"${BBPR_OP_MARKER:?}"
 printf 'test-token'
 MOCK_OP
   chmod +x "$TEST_TMP_DIR/bin/op"
 
   cat >"$TEST_TMP_DIR/bin/curl" <<'MOCK_CURL'
-#!/usr/bin/env bash
+#!/bin/bash
 set -euo pipefail
 url="${!#}"
 if [[ "$url" == *"application-properties"* && "$*" == *"-D -"* ]]; then
@@ -42,13 +46,79 @@ fi
 MOCK_CURL
   chmod +x "$TEST_TMP_DIR/bin/curl"
 
-  export BBPR_OP_MARKER="$TEST_TMP_DIR/op.calls"
+  mkdir -p "$TEST_TMP_DIR/fzf-bin"
+  cat >"$TEST_TMP_DIR/fzf-bin/fzf" <<'MOCK_FZF'
+#!/bin/bash
+printf '%s\n' "$*" >"${BBPR_FZF_ARGS_LOG:?}"
+cat >"${BBPR_FZF_INPUT_LOG:?}"
+printf 'PROJ/repo/42\tTest PR\tTest Author\n'
+MOCK_FZF
+  chmod +x "$TEST_TMP_DIR/fzf-bin/fzf"
+  export BBPR_FZF_ARGS_LOG="$TEST_TMP_DIR/fzf.args"
+  export BBPR_FZF_INPUT_LOG="$TEST_TMP_DIR/fzf.input"
+
+  # A preset token skips the op lookup; the op tests unset it again.
+  export BITBUCKET_TOKEN="test-token"
   export PATH="$TEST_TMP_DIR/bin:$PATH"
+}
+
+# Each bbpr run costs many process spawns, so all runs execute once, in
+# parallel, during setup; the tests then only assert on the saved results.
+prefetch() {
+  local key="$1"
+  shift
+  (
+    status=0
+    "$@" >"$TEST_TMP_DIR/runs/$key.out" 2>&1 || status=$?
+    printf '%s' "$status" >"$TEST_TMP_DIR/runs/$key.status"
+  ) &
+}
+
+result() {
+  local key="$3"
+  printf -v "$1" '%s' "$(<"$TEST_TMP_DIR/runs/$key.out")"
+  printf -v "$2" '%s' "$(<"$TEST_TMP_DIR/runs/$key.status")"
+}
+
+# The three URL forms accepted by show, keyed url0..url2.
+URL_SPECS=(
+  "https://stash.example.test/projects/PROJ/repos/repo/pull-requests/42/overview"
+  "https://stash.example.test/projects/PROJ/repos/repo/pull-requests/42"
+  "projects/PROJ/repos/repo/pull-requests/42"
+)
+
+prefetch_runs() {
+  local i
+  local -a no_fzf=(env PATH="$TEST_TMP_DIR/bin:/usr/bin:/bin" "$BBPR_BIN" show)
+  local -a with_op=(env -u BITBUCKET_TOKEN)
+
+  mkdir -p "$TEST_TMP_DIR/runs"
+  prefetch help "$BBPR_BIN" --help
+  for i in "${!URL_SPECS[@]}"; do
+    prefetch "url$i" "$BBPR_BIN" show "${URL_SPECS[i]}"
+  done
+  prefetch show "$BBPR_BIN" show PROJ/repo/42
+  prefetch show_verbose "$BBPR_BIN" --verbose show PROJ/repo/42
+  prefetch show_full "$BBPR_BIN" show --full PROJ/repo/42
+  prefetch show_json "$BBPR_BIN" show --json PROJ/repo/42
+  prefetch review "$BBPR_BIN" review
+  prefetch review_short "$BBPR_BIN" review --short
+  prefetch review_long "$BBPR_BIN" review --long
+  prefetch mine_verbose "$BBPR_BIN" --verbose mine
+  prefetch review_verbose "$BBPR_BIN" --verbose review
+  prefetch open_verbose "$BBPR_BIN" --verbose open
+  prefetch comments "$BBPR_BIN" comments "${URL_SPECS[0]}"
+  prefetch op_ping "${with_op[@]}" BBPR_OP_MARKER="$TEST_TMP_DIR/op.ping" "$BBPR_BIN" ping
+  prefetch op_review "${with_op[@]}" BBPR_OP_MARKER="$TEST_TMP_DIR/op.review" "$BBPR_BIN" review --short
+  prefetch no_fzf_long "${no_fzf[@]}" --interactive
+  prefetch no_fzf_short "${no_fzf[@]}" -i
+  prefetch interactive env PATH="$TEST_TMP_DIR/fzf-bin:$PATH" "$BBPR_BIN" show --interactive
+  wait
 }
 
 test_help_lists_output_modes() {
   local output="" status=0
-  capture_command output status "$BBPR_BIN" --help
+  result output status help
   assert_status "0" "$status" "bbpr --help exits successfully"
   assert_contains "$output" "--short" "help lists --short"
   assert_contains "$output" "--long" "help lists --long"
@@ -58,15 +128,11 @@ test_help_lists_output_modes() {
 }
 
 test_show_accepts_bitbucket_urls() {
-  local spec output="" status=0
-  local -a specs=(
-    "https://stash.example.test/projects/PROJ/repos/repo/pull-requests/42/overview"
-    "https://stash.example.test/projects/PROJ/repos/repo/pull-requests/42"
-    "projects/PROJ/repos/repo/pull-requests/42"
-  )
+  local i spec output="" status=0
 
-  for spec in "${specs[@]}"; do
-    capture_command output status "$BBPR_BIN" show "$spec"
+  for i in "${!URL_SPECS[@]}"; do
+    spec="${URL_SPECS[i]}"
+    result output status "url$i"
     assert_status "0" "$status" "show accepts $spec"
     assert_contains "$output" "PR #42: Test PR" "show resolves $spec"
   done
@@ -74,32 +140,30 @@ test_show_accepts_bitbucket_urls() {
 
 test_show_uses_project_repository_path() {
   local output="" status=0
-  capture_command output status "$BBPR_BIN" --verbose show PROJ/repo/42
+  result output status show_verbose
   assert_status "0" "$status" "show succeeds with a normalized identifier"
   assert_contains "$output" "/projects/PROJ/repos/repo/pull-requests/42?withProperties=true" "show calls the project-scoped endpoint"
 }
 
 test_op_is_mocked_when_token_is_not_supplied() {
   local output="" status=0
-  : >"$BBPR_OP_MARKER"
-  capture_command output status "$BBPR_BIN" ping
+  result output status op_ping
   assert_status "0" "$status" "ping succeeds with the mocked op token"
-  assert_eq "mock-op" "$(cat "$BBPR_OP_MARKER")" "ping invokes the test op mock"
+  assert_eq "mock-op" "$(cat "$TEST_TMP_DIR/op.ping")" "ping invokes the test op mock"
 }
 
 test_fetch_token_prints_waiting_message_for_op() {
   local output="" status=0
-  : >"$BBPR_OP_MARKER"
-  capture_command output status "$BBPR_BIN" review --short
+  result output status op_review
   assert_status "0" "$status" "review --short succeeds with mocked op"
   assert_contains "$output" "Waiting for 1Password" "op-backed token lookup reports waiting text"
-  assert_eq "mock-op" "$(cat "$BBPR_OP_MARKER")" "review still invokes the op mock"
+  assert_eq "mock-op" "$(cat "$TEST_TMP_DIR/op.review")" "review still invokes the op mock"
 }
 
 test_review_default_emits_structured_markdown() {
   local output="" status=0
 
-  capture_command output status "$BBPR_BIN" review
+  result output status review
   assert_status "0" "$status" "review exits successfully"
   assert_contains "$output" "## Review Queue" "review prints a Markdown heading"
   assert_contains "$output" $'PROJ/repo/42\n**Test PR**\nTest Author ' "review prints the compact three-line PR block"
@@ -143,7 +207,7 @@ test_review_renderer_uses_isdraft_fallback_and_color_styles() {
 test_review_short_adds_next_step_hint() {
   local output="" status=0
 
-  capture_command output status "$BBPR_BIN" review --short
+  result output status review_short
   assert_status "0" "$status" "review --short exits successfully"
   assert_contains "$output" "PROJ/repo/42" "review --short still emits a show identifier"
   assert_contains "$output" "next: bbpr show PROJ/repo/42" "review --short adds the next-step hint"
@@ -151,11 +215,11 @@ test_review_short_adds_next_step_hint() {
 
 test_review_short_and_long_output() {
   local output="" status=0
-  capture_command output status "$BBPR_BIN" review --short
+  result output status review_short
   assert_status "0" "$status" "review --short exits successfully"
   assert_contains "$output" "PROJ/repo/42" "review --short emits a show identifier"
 
-  capture_command output status "$BBPR_BIN" review --long
+  result output status review_long
   assert_status "0" "$status" "review --long exits successfully"
   assert_contains "$output" "https://stash.example.test/projects/PROJ/repos/repo/pull-requests/42" "review --long emits a clickable URL"
   assert_contains "$output" "TA Test PR" "review --long emits author initials and title"
@@ -164,7 +228,7 @@ test_review_short_and_long_output() {
 test_review_long_preserves_clickable_lines() {
   local output="" status=0
 
-  capture_command output status "$BBPR_BIN" review --long
+  result output status review_long
   assert_status "0" "$status" "review --long exits successfully"
   assert_contains "$output" "https://stash.example.test/projects/PROJ/repos/repo/pull-requests/42" "review --long keeps clickable URLs"
   assert_contains "$output" "TA Test PR" "review --long keeps author initials and title"
@@ -174,7 +238,7 @@ test_review_long_preserves_clickable_lines() {
 test_show_default_emits_structured_reviewer_handoff() {
   local output="" status=0
 
-  capture_command output status "$BBPR_BIN" show PROJ/repo/42
+  result output status show
   assert_status "0" "$status" "show exits successfully"
   assert_contains "$output" "## PR #42: Test PR" "show prints a structured Markdown heading"
   assert_contains "$output" "Branch: feature -> main" "show includes source and destination branches"
@@ -191,7 +255,7 @@ test_show_default_emits_structured_reviewer_handoff() {
 test_show_full_includes_resolved_and_orphaned_comments() {
   local output="" status=0
 
-  capture_command output status "$BBPR_BIN" show --full PROJ/repo/42
+  result output status show_full
   assert_status "0" "$status" "show --full exits successfully"
   assert_contains "$output" "[RESOLVED] Review Person: Old concern." "show --full includes resolved comments"
   assert_contains "$output" "[RESOLVED, ORPHANED] Review Person: Old orphaned concern." "show --full treats threadResolved comments as resolved"
@@ -200,7 +264,7 @@ test_show_full_includes_resolved_and_orphaned_comments() {
 test_show_deduplicates_comments_returned_by_activities_and_blocker_comments() {
   local output="" status=0 occurrences=""
 
-  capture_command output status "$BBPR_BIN" show PROJ/repo/42
+  result output status show
   occurrences="$(printf '%s\n' "$output" | rg -F -c 'Live-style blocker comment.' || true)"
 
   assert_status "0" "$status" "show exits successfully with a duplicate API comment"
@@ -231,7 +295,7 @@ test_show_comment_renderer_colors_and_sorts_comments() {
 test_show_json_behavior_is_preserved() {
   local output="" status=0
 
-  capture_command output status "$BBPR_BIN" show --json PROJ/repo/42
+  result output status show_json
   assert_status "0" "$status" "show --json exits successfully"
   assert_contains "$output" '"id": 42' "show --json keeps the PR id field"
   assert_contains "$output" '"sourceBranch": "feature"' "show --json keeps branch fields"
@@ -241,20 +305,16 @@ test_show_json_behavior_is_preserved() {
 
 test_show_interactive_requires_fzf() {
   local output="" status=0
-  local path_without_fzf="$TEST_TMP_DIR/bin:/usr/bin:/bin"
 
-  rm -f "$TEST_TMP_DIR/bin/fzf"
-  capture_command output status env PATH="$path_without_fzf" "$BBPR_BIN" show --interactive
+  result output status no_fzf_long
   assert_status "1" "$status" "show --interactive fails without fzf"
   assert_contains "$output" "fzf is not installed or not on PATH" "interactive mode explains the missing dependency"
 }
 
 test_show_interactive_short_flag_requires_fzf() {
   local output="" status=0
-  local path_without_fzf="$TEST_TMP_DIR/bin:/usr/bin:/bin"
 
-  rm -f "$TEST_TMP_DIR/bin/fzf"
-  capture_command output status env PATH="$path_without_fzf" "$BBPR_BIN" show -i
+  result output status no_fzf_short
   assert_status "1" "$status" "show -i fails without fzf"
   assert_contains "$output" "fzf is not installed or not on PATH" "short interactive flag explains the missing dependency"
 }
@@ -262,18 +322,7 @@ test_show_interactive_short_flag_requires_fzf() {
 test_show_interactive_uses_fzf_preview() {
   local output="" status=0
 
-  cat >"$TEST_TMP_DIR/bin/fzf" <<'MOCK_FZF'
-#!/usr/bin/env bash
-printf '%s\n' "$*" >"${BBPR_FZF_ARGS_LOG:?}"
-cat >"${BBPR_FZF_INPUT_LOG:?}"
-printf 'PROJ/repo/42\tTest PR\tTest Author\n'
-MOCK_FZF
-  chmod +x "$TEST_TMP_DIR/bin/fzf"
-
-  export BBPR_FZF_ARGS_LOG="$TEST_TMP_DIR/fzf.args"
-  export BBPR_FZF_INPUT_LOG="$TEST_TMP_DIR/fzf.input"
-
-  capture_command output status "$BBPR_BIN" show --interactive
+  result output status interactive
   assert_status "0" "$status" "show --interactive succeeds with mocked fzf"
   assert_contains "$(cat "$BBPR_FZF_ARGS_LOG")" "--preview" "interactive mode configures fzf preview"
   assert_contains "$(cat "$BBPR_FZF_ARGS_LOG")" "bbpr show" "interactive preview reuses the show subcommand"
@@ -283,25 +332,26 @@ MOCK_FZF
 
 test_list_commands_use_dashboard_api() {
   local output="" status=0
-  capture_command output status "$BBPR_BIN" --verbose mine
+  result output status mine_verbose
   assert_status "0" "$status" "mine exits successfully"
   assert_contains "$output" "/dashboard/pull-requests" "mine uses the dashboard API"
   assert_contains "$output" "role=AUTHOR" "mine requests author PRs"
 
-  capture_command output status "$BBPR_BIN" --verbose review
+  result output status review_verbose
   assert_status "0" "$status" "review exits successfully"
   assert_contains "$output" "role=REVIEWER" "review requests reviewer PRs"
 
-  capture_command output status "$BBPR_BIN" --verbose open
+  result output status open_verbose
   assert_status "0" "$status" "open exits successfully"
   assert_not_contains "$output" "role=REVIEWER" "open does not apply the reviewer filter"
 }
 
 test_comments_accepts_normalized_url() {
   local output="" status=0
-  capture_command output status "$BBPR_BIN" comments "https://stash.example.test/projects/PROJ/repos/repo/pull-requests/42/overview"
+  result output status comments
   assert_status "0" "$status" "comments accepts a Bitbucket URL"
 }
 
 setup_tmpdir
+prefetch_runs
 run_tests "$@"

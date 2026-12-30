@@ -370,8 +370,10 @@ bbpr_fetch() {
       -H "Authorization: Bearer $token" -H "Accept: application/json;charset=UTF-8" "$url")"
   fi
 
-  http_code="$(printf '%s' "$curl_output" | tail -n1)"
-  body="$(printf '%s' "$curl_output" | sed '$d')"
+  # curl -w appends the status code as the last line.
+  http_code="${curl_output##*$'\n'}"
+  body="${curl_output%"$http_code"}"
+  body="${body%$'\n'}"
   [[ -z "$body" ]] && body="null"
 
   # Verbose logging: print response summary
@@ -419,11 +421,10 @@ bbpr_paginate() {
   local endpoint="$1" start=0 limit="${2:-50}" collected="" is_last="false" items_json=""
   collected="$(bbpr_fetch "GET" "${endpoint}&start=${start}&limit=${limit}")"
   # Skip pagination if response is not JSON (e.g., error page)
-  if ! printf '%s' "$collected" | jq empty 2>/dev/null; then
+  if ! is_last="$(printf '%s' "$collected" | jq -r '.isLastPage // "false"' 2>/dev/null)"; then
     printf '[]'
     return 0
   fi
-  is_last="$(printf '%s' "$collected" | jq -r '.isLastPage // "false"')"
   items_json="$(printf '%s' "$collected" | jq '.values // []')"
 
   while [[ "$is_last" != "true" ]]; do
@@ -852,7 +853,10 @@ bbpr_cmd_show() {
   local title state author_slug src_branch dst_branch
   local latest_commit_author latest_commit_message
 
-  latest_commit_id="$(printf '%s' "$pr_json" | jq -r '.fromRef.latestCommit // empty')"
+  # One jq call for all PR fields; @sh quotes each value for eval.
+  local pr_fields
+  pr_fields="$(printf '%s' "$pr_json" | jq -r '@sh "latest_commit_id=\(.fromRef.latestCommit // "" | tostring) title=\(.title | tostring) state=\(.state | tostring) author_slug=\(.author.user.slug | tostring) src_branch=\(.fromRef.displayId | tostring) dst_branch=\(.toRef.displayId | tostring)"')"
+  eval "$pr_fields"
   latest_commit_json="{}"
   if [[ -n "$latest_commit_id" ]]; then
     latest_commit_json="$(bbpr_fetch "GET" "/rest/api/latest/projects/$BBPR_PR_PROJECT/repos/$BBPR_PR_REPO/commits/$latest_commit_id")" \
@@ -866,13 +870,9 @@ bbpr_cmd_show() {
       {values: (($bc.values + $oc.values + $rc.values) | unique_comments)}
     ')" || comments_body='{"values":[]}'
 
-  title="$(printf '%s' "$pr_json" | jq -r '.title')"
-  state="$(printf '%s' "$pr_json" | jq -r '.state')"
-  author_slug="$(printf '%s' "$pr_json" | jq -r '.author.user.slug')"
-  src_branch="$(printf '%s' "$pr_json" | jq -r '.fromRef.displayId')"
-  dst_branch="$(printf '%s' "$pr_json" | jq -r '.toRef.displayId')"
-  latest_commit_author="$(printf '%s' "$latest_commit_json" | jq -r '.author.displayName // .author.name // .author.user.displayName // .author.user.slug // "?"')"
-  latest_commit_message="$(printf '%s' "$latest_commit_json" | jq -r '.message // .displayId // .id // "Unknown commit"')"
+  local commit_fields
+  commit_fields="$(printf '%s' "$latest_commit_json" | jq -r '@sh "latest_commit_author=\(.author.displayName // .author.name // .author.user.displayName // .author.user.slug // "?" | tostring) latest_commit_message=\(.message // .displayId // .id // "Unknown commit" | tostring)"')"
+  eval "$commit_fields"
 
   printf '## PR #%s: %s\n' "$pr_id" "$title"
   printf 'State: %s | Author: %s\n' "$state" "$author_slug"
