@@ -10,7 +10,7 @@ Edit each skill's `summary`, then run `bin/gen_skills_readme`.
 | **clean-stack-traces** | Condenses noisy exception-frame data into a readable, copy-pasteable stack trace. |
 | **code-review** | Two-axis review of the diff since a fixed point: Standards and Spec, run as parallel sub-agents and reported side by side. |
 | **codebase-design** | Shared vocabulary and principles for designing deep modules: small interface, clean seam, testable and AI-navigable. |
-| **concise-docs** | Tightens README/markdown docs and CLI --help text without losing detail: one source per fact, audit table, drift tests, task-first structure. |
+| **concise-docs** | Organize and tighten project docs, standalone documents and CLI help through progressive disclosure and single-sourcing. |
 | **continue-implementation** | Continues and orchestrates an existing implementation plan to completion. |
 | **diagnosing-bugs** | Disciplined diagnosis loop for hard bugs and performance regressions; skip phases only when justified. |
 | **dispatching-parallel-agents** | Coordinates independent tasks across isolated parallel agents. |
@@ -33,4 +33,4 @@ Edit each skill's `summary`, then run `bin/gen_skills_readme`.
 | **verification-before-completion** | Requires evidence from verification before claiming work is complete. |
 | **wrap-up** | Session close-out: deferred items, open questions, decisions, next action, next-session opener prompt. |
 
-*Last updated: 2026-12-01 · 26 skills*
+*Last updated: 2027-01-01 · 26 skills*
